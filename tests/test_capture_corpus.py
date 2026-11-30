@@ -245,7 +245,7 @@ class TestV3Payloads:
 
     @pytest.mark.parametrize(
         "raw",
-        ["123456", "Role-abcdef", "Name-1a2b3c Viewer", "Robin 42", "Custom Roles (123456)"],
+        ["123456", "Role-abcdef", "Name-1a2b3c Viewer", "Cred-1a2b3c", "Custom Roles (123456)"],
     )
     def test_role_text_without_a_known_word_fails_closed(
         self, fresh: ModuleType, tmp_path: Path, raw: str
@@ -254,14 +254,18 @@ class TestV3Payloads:
 
         Before the fix, a residue with no words passed ``all([])`` and every
         ``Role-xxxxxx``-shaped token was stripped before the check, so these
-        were written raw and never remembered.
+        were written raw and never remembered. Every value here was returned
+        raw at e990bf0 (Codex R5 checked that each case catches a regression).
         """
         out = fresh.sanitize({"customRoleName": raw})["customRoleName"]
         assert out != raw
         assert fresh._SEEN
-        written = tmp_path / "v3-users-roles.json"
-        written.write_text(json.dumps({"customRoleName": raw}), encoding="utf-8")
-        assert fresh.leak_check([written])
+        clean = tmp_path / "clean.json"
+        clean.write_text(json.dumps({"customRoleName": out}), encoding="utf-8")
+        assert not fresh.leak_check([clean])
+        leaked = tmp_path / "leaked.json"
+        leaked.write_text(json.dumps({"customRoleName": raw}), encoding="utf-8")
+        assert fresh.leak_check([leaked])
 
     @pytest.mark.parametrize("value", ["", "API User 2", "Read Only User", "ISO Issuer"])
     def test_functional_role_text_stays_readable(self, fresh: ModuleType, value: str) -> None:

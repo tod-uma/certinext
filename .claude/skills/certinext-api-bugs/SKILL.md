@@ -243,8 +243,9 @@ the repeated name a leak). Role text fails closed: after known names, emails
 and hosts are scrubbed, it stays readable only if every remaining word is in
 `_ROLE_WORDS` and any remaining number sits beside such a word; else it
 becomes `Role-<hex>`, because a person named in a role may never appear under
-a person key. A bare number or raw pseudonym-shaped text (`Role-abcdef`) is
-judged like any other token, so it is labelled too (Codex R4, 2026-11-30). If a capture
+a person key. A bare number is labelled too, and raw pseudonym-shaped text is
+judged like any other token: `Role-abcdef` is labelled, `Role-123456` is kept
+like `Role 4821937` (Codex R4/R5, 2026-11-30). If a capture
 pseudonymizes a plainly functional role, add the word to `_ROLE_WORDS`.
 An empty id stays `""`;
 before 2026-11-30 it was hashed into a fake `id-7353d334`.

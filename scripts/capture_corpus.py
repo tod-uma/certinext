@@ -74,8 +74,10 @@ The mapping (see :data:`_KEY_RULES` and the ``_pseudo_*`` functions):
   in :data:`_ROLE_WORDS` (``Administrator``, ``ISO Issuer``, ``API User 2``)
   and a remaining number sits beside at least one such word; otherwise a
   ``Role-<6 hex>`` label. A role named after someone never seen under a key,
-  a bare number, or raw text shaped like a pseudonym is therefore never
-  written as is (:func:`_scrub_role`).
+  or a bare number, is therefore never written as is. Raw text shaped like a
+  pseudonym gets no special treatment: ``Role-abcdef`` and ``Cred-1a2b3c``
+  are labelled (their hex is not an allowed word), while ``Role-123456`` is
+  kept, like ``Role 4821937`` (:func:`_scrub_role`).
 
 After writing, :func:`leak_check` searches each written file for every raw
 value replaced during the run and fails the capture on a hit, reporting the
@@ -466,7 +468,8 @@ def _scrub_role(value: str) -> str:
     :func:`leak_check` searches for. Only pseudonyms this run produced are
     removed before the check: pseudonym-shaped text in the raw value
     (``Role-abcdef``) is judged like any other token, and its hex part is
-    not an allowed word. The vendor's ``Custom Roles (<name>)`` display form
+    not an allowed word; an all-digit suffix is a number, so ``Role-123456``
+    is kept, like ``Role 4821937``. The vendor's ``Custom Roles (<name>)`` display form
     is unwrapped first, so the inner name maps to the same pseudonym as the
     bare ``customRoleName``.
 
