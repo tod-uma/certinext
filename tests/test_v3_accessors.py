@@ -28,6 +28,7 @@ from certinext._v3 import iter_v3_rows, unwrap_v3
 from certinext.api_credentials import ApiCredentialAccessor
 from certinext.audit import AuditAccessor
 from certinext.client import CertiNextClient
+from certinext.exceptions import CertiNextIncompleteListError
 from certinext.session import CertiNextSession
 from certinext.users import UserAccessor
 from certinext.v3_orders import V3OrderAccessor, V3OrderDetail
@@ -386,3 +387,83 @@ def test_session_mounts_v3_accessors() -> None:
     assert isinstance(sess.audit, AuditAccessor)
     assert isinstance(sess.users, UserAccessor)
     assert isinstance(sess.api_credentials, ApiCredentialAccessor)
+
+
+class TestRequireComplete:
+    """require_complete=True raises CertiNextIncompleteListError where the lenient walk only logs (#48)."""
+
+    def test_short_of_total_raises(self) -> None:
+        """An empty page below a known total raises short_of_total with the walk's counts."""
+        client = _client(_page("x", range(0, 2), 9), _page("x", range(0), 9))
+        with pytest.raises(CertiNextIncompleteListError) as exc:
+            list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
+        err = exc.value
+        assert (err.path, err.reason, err.rows_seen, err.total, err.pages) == ("/p", "short_of_total", 2, 9, 2)
+        assert "/p" in str(err) and "of 9" in str(err)
+
+    def test_repeat_before_total_raises_repeated_page(self) -> None:
+        """A repeat before the total wins over short_of_total: repetition is the independent signal."""
+        first = _page("x", range(0, 2), 9)
+        client = _client(first, dict(first))
+        with pytest.raises(CertiNextIncompleteListError) as exc:
+            list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
+        assert exc.value.reason == "repeated_page" and exc.value.total == 9
+
+    def test_repeat_without_total_raises(self) -> None:
+        """With no total, a repeated page cannot be shown to be past the end, so it raises."""
+        same = _page("x", range(0, 2), None)
+        client = _client(same, dict(same))
+        with pytest.raises(CertiNextIncompleteListError) as exc:
+            list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
+        assert (exc.value.reason, exc.value.total) == ("repeated_page", None)
+        assert "no total reported" in str(exc.value)
+
+    def test_repeat_after_total_is_still_a_clean_end(self) -> None:
+        """A repeat after the total is reached is a normal end, strict or not."""
+        last = _page("x", range(2, 4), 4)
+        client = _client(_page("x", range(0, 2), 4), last, dict(last))
+        assert len(list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))) == 4
+
+    @pytest.mark.parametrize(
+        "pages",
+        [
+            [_page("x", range(0, 2), "4"), _page("x", range(2, 4), "4"), _page("x", range(0), "4")],
+            [_page("x", range(0, 2), 3), _page("x", range(2, 3), 3)],
+            [_page("x", range(0, 2), None), _page("x", range(2, 3), None)],
+            [_page("x", range(0, 2), 0), _page("x", range(2, 3), 0)],
+            [_page("x", range(0), 0)],
+        ],
+        ids=["exact-multiple", "short-last-page", "no-total", "stale-low-total", "empty"],
+    )
+    def test_complete_walks_do_not_raise(self, pages: list[dict[str, Any]]) -> None:
+        """Every walk the lenient pager treats as complete also passes strict mode."""
+        client = _client(*pages)
+        list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
+
+    def test_default_stays_lenient(self) -> None:
+        """Without the flag, a short walk still returns its rows (consumers pinned to <2 see no change)."""
+        client = _client(_page("x", range(0, 2), 9), _page("x", range(0), 9))
+        assert len(list(iter_v3_rows(client, "/p", "x", page_size=2))) == 2
+
+    @pytest.mark.parametrize(
+        ("make", "key"),
+        [
+            (lambda c: AuditAccessor(c).get_list(page_size=2, require_complete=True), "auditLogs"),
+            (lambda c: V3OrderAccessor(c).get_list(page_size=2, require_complete=True), "orders"),
+            (lambda c: UserAccessor(c).get_list(page_size=2, require_complete=True), "users"),
+            (lambda c: UserAccessor(c).list_roles(page_size=2, require_complete=True), "customRoles"),
+            (lambda c: ApiCredentialAccessor(c).get_list(page_size=2, require_complete=True), "credentials"),
+        ],
+        ids=["audit", "v3-orders", "users", "roles", "api-credentials"],
+    )
+    def test_accessors_pass_the_flag_through(self, make: Any, key: str) -> None:
+        """Each v3 get_list raises on a truncated walk instead of returning the partial list."""
+        client = _client(_page(key, range(0, 2), 9), _page(key, range(0), 9))
+        with pytest.raises(CertiNextIncompleteListError):
+            make(client)
+
+    def test_root_export(self) -> None:
+        """The error is importable from the package root, like the other API errors."""
+        import certinext
+
+        assert certinext.CertiNextIncompleteListError is CertiNextIncompleteListError

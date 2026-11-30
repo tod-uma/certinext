@@ -50,7 +50,7 @@ class UserAccessor:
         """
         self._client = client
 
-    def get_list(self, page_size: int = 100) -> list[User]:
+    def get_list(self, page_size: int = 100, *, require_complete: bool = False) -> list[User]:
         """Return every user, fetching all pages.
 
         Pages with ``recordLimit``; ``pageSize`` is ignored on this path and
@@ -58,14 +58,26 @@ class UserAccessor:
 
         Args:
             page_size: Rows per page (default 100).
+            require_complete: Raise instead of returning a partial list when
+                the walk stops early. Default False keeps the lenient walk,
+                which logs ``v3_walk_incomplete`` / ``v3_page_repeated``.
 
         Returns:
             All users.
 
         Raises:
             CertiNextAPIError: On a non-2xx API response.
+            CertiNextIncompleteListError: With ``require_complete=True``, when
+                the walk stops before the list is complete.
         """
-        rows = iter_v3_rows(self._client, _PATH, "users", page_size=page_size, size_param="recordLimit")
+        rows = iter_v3_rows(
+            self._client,
+            _PATH,
+            "users",
+            page_size=page_size,
+            size_param="recordLimit",
+            require_complete=require_complete,
+        )
         return [User.model_validate(r) for r in rows]
 
     def list_detailed(self) -> list[UserDetail]:
@@ -80,20 +92,30 @@ class UserAccessor:
         rows, _ = unwrap_v3(self._client.get(f"{_PATH}/detailed"), "users")
         return [UserDetail.model_validate(r) for r in rows]
 
-    def list_roles(self, page_size: int = 100) -> list[CustomRole]:
+    def list_roles(self, page_size: int = 100, *, require_complete: bool = False) -> list[CustomRole]:
         """Return every custom role, fetching all pages (by ``recordLimit``).
 
         Args:
             page_size: Rows per page (default 100).
+            require_complete: Raise instead of returning a partial list when
+                the walk stops early. Default False keeps the lenient walk,
+                which logs ``v3_walk_incomplete`` / ``v3_page_repeated``.
 
         Returns:
             All custom roles. Built-in roles are not listed.
 
         Raises:
             CertiNextAPIError: On a non-2xx API response.
+            CertiNextIncompleteListError: With ``require_complete=True``, when
+                the walk stops before the list is complete.
         """
         rows = iter_v3_rows(
-            self._client, f"{_PATH}/roles", "customRoles", page_size=page_size, size_param="recordLimit"
+            self._client,
+            f"{_PATH}/roles",
+            "customRoles",
+            page_size=page_size,
+            size_param="recordLimit",
+            require_complete=require_complete,
         )
         return [CustomRole.model_validate(r) for r in rows]
 

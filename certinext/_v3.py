@@ -37,6 +37,7 @@ from typing import Any, Literal
 
 from ._log import get_logger
 from .client import CertiNextClient
+from .exceptions import CertiNextIncompleteListError
 
 log = get_logger(__name__)
 
@@ -132,6 +133,7 @@ def iter_v3_rows(
     page_size: int = 100,
     size_param: SizeParam = "pageSize",
     params: dict[str, Any] | None = None,
+    require_complete: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Yield every row of a paged v3 list, fetching pages as needed.
 
@@ -156,6 +158,16 @@ def iter_v3_rows(
     walk runs can be yielded twice or skipped. Callers that need completeness
     should dedupe on the row id and re-read an overlapping window.
 
+    With ``require_complete=True`` the walk raises
+    :class:`~certinext.exceptions.CertiNextIncompleteListError` where it
+    would otherwise log and stop early: ``short_of_total`` when an empty page
+    ends it below a known total, ``repeated_page`` when a repeated page comes
+    before the total is reached or with no total at all. The error is raised
+    after the rows already fetched have been yielded, so a caller must not act
+    on any of them until the walk finishes; the ``get_list`` methods
+    materialize the list first, which does this for them. Strict mode cannot
+    detect rows inserted or removed mid-walk.
+
     Args:
         client: The HTTP client.
         path: Full API path (``V3_BASE`` + endpoint).
@@ -163,6 +175,7 @@ def iter_v3_rows(
         page_size: Rows per page.
         size_param: The page-size parameter name this path takes.
         params: Extra query parameters (filters), sent on every page.
+        require_complete: Raise instead of warning when the walk stops early.
 
     Yields:
         Each row dict, in server order.
@@ -170,6 +183,8 @@ def iter_v3_rows(
     Raises:
         ValueError: If ``page_size`` is less than 1.
         CertiNextAPIError: On a non-2xx API response.
+        CertiNextIncompleteListError: With ``require_complete=True``, when
+            the walk stops early (see above).
     """
     if page_size < 1:
         raise ValueError(f"page_size must be at least 1, got {page_size}")
@@ -187,6 +202,8 @@ def iter_v3_rows(
             reached = total is not None and seen >= total
             emit = log.debug if reached else log.warning
             emit("v3_page_repeated", path=path, page=page, rows_seen=seen, total=total)
+            if require_complete and not reached:
+                raise CertiNextIncompleteListError(path, "repeated_page", seen, total, page)
             break
         yield from rows
         seen += len(rows)
@@ -196,3 +213,5 @@ def iter_v3_rows(
         page += 1
     if total is not None and seen < total:
         log.warning("v3_walk_incomplete", path=path, pages=page, rows_seen=seen, total=total)
+        if require_complete:
+            raise CertiNextIncompleteListError(path, "short_of_total", seen, total, page)

@@ -92,7 +92,12 @@ class AuditAccessor:
         return [AuditLogEntry.model_validate(r) for r in rows]
 
     def get_list(
-        self, page_size: int = 100, *, since: date | None = None, until: date | None = None
+        self,
+        page_size: int = 100,
+        *,
+        since: date | None = None,
+        until: date | None = None,
+        require_complete: bool = False,
     ) -> list[AuditLogEntry]:
         """Return every audit record in the window, fetching all pages.
 
@@ -102,6 +107,9 @@ class AuditAccessor:
                 Verified 2026-11-23: a seven-day window returned 120 of
                 3,202 records, and a ten-year window the full total.
             until: Last day to include, sent as ``toDate``.
+            require_complete: Raise instead of returning a partial list when
+                the walk stops early. Default False keeps the lenient walk,
+                which logs ``v3_walk_incomplete`` / ``v3_page_repeated``.
 
         Returns:
             All matching records, in server order (newest first on the
@@ -109,8 +117,17 @@ class AuditAccessor:
 
         Raises:
             CertiNextAPIError: On a non-2xx API response.
+            CertiNextIncompleteListError: With ``require_complete=True``, when
+                the walk stops before the list is complete.
         """
-        rows = iter_v3_rows(self._client, _PATH, "auditLogs", page_size=page_size, params=self._params(since, until))
+        rows = iter_v3_rows(
+            self._client,
+            _PATH,
+            "auditLogs",
+            page_size=page_size,
+            params=self._params(since, until),
+            require_complete=require_complete,
+        )
         return [AuditLogEntry.model_validate(r) for r in rows]
 
     def list_modules(self) -> list[str]:

@@ -43,7 +43,7 @@ class ApiCredentialAccessor:
         """
         self._client = client
 
-    def get_list(self, page_size: int = 100) -> list[ApiCredential]:
+    def get_list(self, page_size: int = 100, *, require_complete: bool = False) -> list[ApiCredential]:
         """Return every API credential, fetching all pages.
 
         Not capped at 20, as an earlier note claimed: 21 came back in one
@@ -51,12 +51,17 @@ class ApiCredentialAccessor:
 
         Args:
             page_size: Rows per page (default 100).
+            require_complete: Raise instead of returning a partial list when
+                the walk stops early. Default False keeps the lenient walk,
+                which logs ``v3_walk_incomplete`` / ``v3_page_repeated``.
 
         Returns:
             All credentials.
 
         Raises:
             CertiNextAPIError: On a non-2xx API response.
+            CertiNextIncompleteListError: With ``require_complete=True``, when
+                the walk stops before the list is complete.
         """
-        rows = iter_v3_rows(self._client, _PATH, "credentials", page_size=page_size)
+        rows = iter_v3_rows(self._client, _PATH, "credentials", page_size=page_size, require_complete=require_complete)
         return [ApiCredential.model_validate(r) for r in rows]

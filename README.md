@@ -2548,6 +2548,25 @@ print(detail.certificate.serial_number, detail.issuer_ca.subordinate_ca)
 > re-read an overlapping window. `totalResults` is treated as a hint: a walk
 > keeps going past a stale total and stops on an empty or short page, and
 > one that ends short of the total logs a `v3_walk_incomplete` warning.
+>
+> **Note:** a poller that advances a checkpoint should pass
+> `require_complete=True` to the v3 `get_list` (and `users.list_roles`).
+> A walk that stops early then raises `CertiNextIncompleteListError` instead
+> of returning a partial list. Its `reason` is `"short_of_total"` when an empty
+> page ended the walk below `totalResults` (possibly just a stale total) and
+> `"repeated_page"` when the server repeated a page before the total, or with
+> no total at all. Default walks are unchanged. Strict mode can't see rows
+> inserted or removed mid-walk, so keep the overlapping window.
+>
+> ```python
+> from certinext import CertiNextIncompleteListError
+>
+> try:
+>     entries = sess.audit.get_list(since=start, require_complete=True)
+> except CertiNextIncompleteListError as e:
+>     log.error("audit walk incomplete", reason=e.reason, seen=e.rows_seen, total=e.total)
+>     raise  # leave the checkpoint where it was
+> ```
 
 ### Working with SSL/TLS certificates
 

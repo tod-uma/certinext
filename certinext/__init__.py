@@ -93,6 +93,7 @@ from .exceptions import (
     CertiNextAuthError,
     CertiNextConflictError,
     CertiNextCreateTimeoutError,
+    CertiNextIncompleteListError,
     CertiNextNotFoundError,
     CertiNextOrderRecoveryError,
     CertiNextRateLimitError,
@@ -250,6 +251,7 @@ __all__ = [
     "CertiNextTimeoutError",
     "CertiNextCreateTimeoutError",
     "CertiNextOrderRecoveryError",
+    "CertiNextIncompleteListError",
     # Core
     "CertiNextClient",
     "TimeoutSpec",
