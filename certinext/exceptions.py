@@ -20,6 +20,46 @@ from typing import Any, Optional
 
 import httpx
 
+#: Response header carrying the vendor's ID for one API call. CertiNext
+#: support asks for it to trace a request in their logs (#45). Unrelated to
+#: our own per-run ``correlation_id`` log field (ADR 0011).
+_VENDOR_CORRELATION_HEADER = "x-correlation-id"
+
+#: Longest body text quoted in a :class:`CertiNextAPIError` message when the
+#: body has no recognised error field. A proxy's HTML error page or a large
+#: JSON body would otherwise land whole in every log line (#47).
+_MAX_BODY_CHARS = 500
+
+
+def _vendor_correlation_id(response: httpx.Response | None) -> str | None:
+    """Return the vendor's ``x-correlation-id`` header from a response.
+
+    Args:
+        response: The HTTP response, or None.
+
+    Returns:
+        The header value, or None when there is no response or no header.
+    """
+    if response is None:
+        return None
+    return response.headers.get(_VENDOR_CORRELATION_HEADER) or None
+
+
+def _truncate(text: str, limit: int = _MAX_BODY_CHARS) -> str:
+    """Shorten ``text`` to ``limit`` characters, saying how much was cut.
+
+    Args:
+        text: The text to shorten.
+        limit: Maximum characters kept.
+
+    Returns:
+        ``text`` unchanged when it fits; otherwise its first ``limit``
+        characters followed by ``... (N more chars)``.
+    """
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}... ({len(text) - limit} more chars)"
+
 
 class CertiNextAPIError(Exception):
     """An HTTP error response from the CertiNext API.
@@ -33,7 +73,11 @@ class CertiNextAPIError(Exception):
     The API returns RFC 7807 ``application/problem+json`` bodies. When the
     response is parsed JSON, ``__str__`` extracts the ``detail`` field for a
     human-readable message, and :attr:`ems_code` and :attr:`field_errors`
-    expose the structured diagnostic fields.
+    expose the structured diagnostic fields. When the body has none of the
+    known message fields, the message quotes at most 500 characters of it;
+    :attr:`body` always holds the whole value. When the response carried the
+    vendor's ``x-correlation-id`` header, the message ends with it, so it can
+    be given to CertiNext support (:attr:`vendor_correlation_id`).
 
     Attributes:
         status_code: The HTTP status code (e.g. 422).
@@ -68,7 +112,9 @@ class CertiNextAPIError(Exception):
 
         Checks RFC 7807 fields (``detail``, ``title``) first, then Spring Boot
         fields (``error``, ``message``). Appends ``path`` when present so
-        404/405 responses identify the missing endpoint.
+        404/405 responses identify the missing endpoint. Falls back to the
+        body itself, capped at 500 characters, and ends with the vendor's
+        correlation ID when the response had one.
         """
         if isinstance(self.body, dict):
             message = (
@@ -76,13 +122,28 @@ class CertiNextAPIError(Exception):
                 or self.body.get("title")
                 or self.body.get("message")
                 or self.body.get("error")
-                or str(self.body)
+                or _truncate(str(self.body))
             )
             path = self.body.get("path")
             if path:
                 message = f"{message} ({path})"
-            return f"HTTP {self.status_code}: {message}"
-        return f"HTTP {self.status_code}: {self.body}"
+        else:
+            message = _truncate(str(self.body))
+        vendor_id = self.vendor_correlation_id
+        if vendor_id:
+            message = f"{message} [{_VENDOR_CORRELATION_HEADER}: {vendor_id}]"
+        return f"HTTP {self.status_code}: {message}"
+
+    @property
+    def vendor_correlation_id(self) -> str | None:
+        """Return the vendor's ``x-correlation-id`` for the failed call, or None.
+
+        CertiNext support uses this ID to find the request in their logs.
+        None when the exception has no :attr:`response` or the response did
+        not carry the header. It is not our per-run ``correlation_id`` log
+        field.
+        """
+        return _vendor_correlation_id(self.response)
 
     @property
     def ems_code(self) -> str | None:

@@ -72,7 +72,6 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Callable, Literal, get_args
 
 import httpx
-import structlog
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from certinext._chain import split_pem_certificates
@@ -82,6 +81,8 @@ from certinext.exceptions import CertiNextAPIError, CertiNextRateLimitError
 from certinext.models.domains import EMSIGN, UNKNOWN_CA
 from certinext.retry import RetryPolicy
 
+from ._log import get_logger
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from cryptography.x509 import Certificate, Name
 
@@ -89,7 +90,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from certinext.models.ssl_certificates import CertificateDownload
     from certinext.session import CertiNextSession
 
-log = structlog.get_logger(__name__)
+log = get_logger(__name__)
 
 Signal = Literal["ca", "issuer", "key", "chain"]
 """Names of the replacement signals, in evaluation order (cheapest first)."""

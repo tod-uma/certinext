@@ -16,8 +16,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-import structlog
-
+from ._log import get_logger
 from .client import CertiNextClient, path_segment
 from .exceptions import CertiNextAPIError  # noqa: F401 — referenced in Raises docstrings
 from .models.domains import (
@@ -49,7 +48,7 @@ __all__ = [
     "filter_needs_dcv",
 ]
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 # get_list() with no offset/limit is meant to return the whole account, but
 # passing no `limit` at all just gets the server's own default page size back

@@ -24,14 +24,13 @@ re-exported here for backward compatibility.
 
 from typing import Any
 
-import structlog
-
+from ._log import get_logger
 from .client import CertiNextClient, path_segment
 from .exceptions import CertiNextAPIError  # noqa: F401 — referenced in Raises docstrings
 from .models.catalog import LEGACY_EMSIGN_CODES, CustomField, Product, ProductCategory
 from .models.domains import EMSIGN, UNKNOWN_CA
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 __all__ = ["CatalogAccessor", "CustomField", "Product", "ProductCategory"]
 

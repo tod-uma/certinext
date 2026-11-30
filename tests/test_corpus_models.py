@@ -44,7 +44,7 @@ from certinext.models.domains import DcvInfo, Domain
 from certinext.models.ledger import LedgerRecord
 from certinext.models.orders import OrderRecord
 from certinext.models.ssl_certificates import CertificateDownload, SslOrder
-from certinext.models.users import CustomRole, GroupMember, RolePermission, User, UserDetail
+from certinext.models.users import CustomRole, GroupMember, RoleDetail, RolePermission, User, UserDetail
 from certinext.models.v3_orders import V3Order, V3OrderDetail
 
 _CORPUS_ROOT = Path(__file__).parent / "fixtures" / "corpus"
@@ -127,6 +127,7 @@ REGISTRY: dict[str, tuple[type[CertiNextModel], Callable[[Any], list[dict[str, A
     "v3-users-groups-members.json": (GroupMember, _wrapped("members")),
     "v3-users-roles.json": (CustomRole, _wrapped("customRoles")),
     "v3-users-roles-permissions.json": (RolePermission, _wrapped("permissions")),
+    "v3-users-roles-detail.json": (RoleDetail, _single),
 }
 
 # v3 files whose models declare every wire key: a key the model doesn't
@@ -148,6 +149,12 @@ NOT_YET_COVERED: dict[str, str] = {
     "v3-audit-logs-modules.json": "covered by test_corpus_audit_modules (a list of strings, not a row model)",
     "v3-reports-certificates.json": "permanent until #35: body is only {'status': 'success'}, no rows to model",
     "v3-discovery-certificates.json": "pending: discovery is not read by any consumer yet; model when one needs it",
+    "v3-users-roles-users.json": (
+        "permanent: despite 'Get mapped users' the body is only mappedUsersCount (RoleDetail has it)"
+    ),
+    "v3-discovery-permissions-available.json": (
+        "permanent until a use appears: a fixed 20-entry tree whose ids are not role permission ids (2026-11-30)"
+    ),
 }
 
 

@@ -93,6 +93,8 @@ _TOTAL_KEYS = ("totalResults", "totalElements", "totalRecords", "totalCount", "t
 _ORDER_ID_KEYS = ("orderNumber", "orderId", "id")
 _GROUP_ID_KEYS = ("groupId", "groupNumber", "id")
 _ROLE_ID_KEYS = ("roleId", "id", "customRoleId")
+#: Guesses until the first probe shows the real key; the spec gives no schema.
+_PERMISSION_GROUP_ID_KEYS = ("permissionGroupId", "groupId", "id")
 
 V2 = "/api/certinext/v2"
 V3 = "/api/v3/certinext"
@@ -442,6 +444,17 @@ def run(prober: Prober, *, audit_days: int, paging: bool, order_details: int = 0
     p.get("v3 users/detailed", f"{V3}/users/detailed")
     roles = p.get("v3 users/roles", f"{V3}/users/roles", {"pageNumber": 1, "recordLimit": 100})
     p.detail("v3 users/roles/{id}/permissions", f"{V3}/users/roles/{{id}}/permissions", find_rows(roles), _ROLE_ID_KEYS)
+    # IDEA-007 paths the 1.5 accessor did not wrap (first probed 2026-11-30).
+    p.detail("v3 users/roles/{id}", f"{V3}/users/roles/{{id}}", find_rows(roles), _ROLE_ID_KEYS)
+    p.detail("v3 users/roles/{id}/users", f"{V3}/users/roles/{{id}}/users", find_rows(roles), _ROLE_ID_KEYS)
+    p.get("v3 discovery/permissions/available", f"{V3}/discovery/permissions/available")
+    perm_groups = p.get(
+        "v3 discovery/permissions/groups", f"{V3}/discovery/permissions/groups", {"pageNumber": 1, "recordLimit": 100},
+    )
+    p.detail(
+        "v3 discovery/permissions/groups/{id}", f"{V3}/discovery/permissions/groups/{{id}}",
+        find_rows(perm_groups), _PERMISSION_GROUP_ID_KEYS,
+    )
     p.get("v3 users/groups/members (no params)", f"{V3}/users/groups/members")
     user_rows = [r for r in find_rows(users) or [] if isinstance(r, dict)]
     candidates: list[tuple[str, str, Any]] = []

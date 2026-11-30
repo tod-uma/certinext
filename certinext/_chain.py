@@ -37,12 +37,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-import structlog
+from ._log import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from cryptography.x509 import Certificate
 
-log = structlog.get_logger(__name__)
+log = get_logger(__name__)
 
 # Matches a single PEM certificate block, including the BEGIN/END markers.
 # DOTALL so the base64 body (which contains newlines) is captured; non-greedy

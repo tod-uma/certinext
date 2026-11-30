@@ -16,14 +16,15 @@ from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
 import httpx
-import structlog
 
+from ._log import get_logger
 from .auth import OAuth2ClientCredentials
 from .exceptions import (
     CertiNextAPIError,
     CertiNextConflictError,
     CertiNextNotFoundError,
     CertiNextRateLimitError,
+    _vendor_correlation_id,
 )
 from .retry import RetryPolicy, retry_after_seconds
 
@@ -40,7 +41,7 @@ _CREATE_TIMEOUT = httpx.Timeout(10.0, read=180.0)
 
 _T = TypeVar("_T")
 
-log = structlog.get_logger(__name__)
+log = get_logger(__name__)
 
 TimeoutSpec = httpx.Timeout | float
 """A timeout setting: an :class:`httpx.Timeout`, or seconds applied to every phase."""
@@ -105,6 +106,30 @@ def _as_timeout(value: TimeoutSpec | None, default: httpx.Timeout) -> httpx.Time
     if value is None:
         return default
     return value if isinstance(value, httpx.Timeout) else httpx.Timeout(float(value))
+
+
+def _log_response(resp: httpx.Response) -> None:
+    """Log one API response at DEBUG with the vendor's correlation ID (#45).
+
+    The CLI's always-on debug log (ADR 0011) then holds the ID of every
+    call, so a request that succeeded but returned wrong data can be traced
+    by CertiNext support without re-running it. Only the method, path and
+    status are logged, never the query string, headers or body.
+
+    Args:
+        resp: The response to log.
+    """
+    try:
+        request = resp.request
+    except RuntimeError:  # a Response built without a request (tests)
+        method, path = None, None
+    else:
+        method, path = request.method, request.url.path
+    log.debug(
+        "CertiNext API response",
+        method=method, path=path, status=resp.status_code,
+        vendor_correlation_id=_vendor_correlation_id(resp),
+    )
 
 
 def _bearer_token(resp: httpx.Response) -> str | None:
@@ -249,13 +274,18 @@ class CertiNextClient:
                 token cache is cleared, so the callable must call
                 ``self._headers()`` rather than capturing pre-built headers.
 
+        Every response is logged at DEBUG with the vendor's
+        ``x-correlation-id`` (see :func:`_log_response`).
+
         Returns:
             The HTTP response (from the original call or the retry).
         """
         resp = make_request()
+        _log_response(resp)
         if resp.status_code == 401:
             self._auth.invalidate(_bearer_token(resp))
             resp = make_request()
+            _log_response(resp)
         return resp
 
     def _retrying(self, call: Callable[[], _T]) -> _T:
@@ -288,6 +318,7 @@ class CertiNextClient:
                 log.warning(
                     "CertiNext read failed; retrying",
                     status=exc.status_code, attempt=attempt, attempts=policy.attempts, wait_seconds=wait,
+                    vendor_correlation_id=exc.vendor_correlation_id,
                 )
                 policy.sleep(wait)
                 attempt += 1

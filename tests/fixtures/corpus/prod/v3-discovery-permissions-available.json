@@ -1,0 +1,130 @@
+{
+  "request": {
+    "method": "GET",
+    "params": null,
+    "path": "/api/v3/certinext/discovery/permissions/available"
+  },
+  "response": {
+    "body": [
+      {
+        "id": "id-399fe74f",
+        "parentPermissionId": "",
+        "permissionName": "Discovery"
+      },
+      {
+        "id": "id-79a7c0d8",
+        "parentPermissionId": "",
+        "permissionName": "Manage Certificates"
+      },
+      {
+        "id": "id-1703d73a",
+        "parentPermissionId": "id-79a7c0d8",
+        "permissionName": "Add Certificate"
+      },
+      {
+        "id": "id-b3be4e97",
+        "parentPermissionId": "id-79a7c0d8",
+        "permissionName": "Configuration"
+      },
+      {
+        "id": "id-90d357e9",
+        "parentPermissionId": "id-79a7c0d8",
+        "permissionName": "Retire & Delete"
+      },
+      {
+        "id": "id-623c9e25",
+        "parentPermissionId": "id-79a7c0d8",
+        "permissionName": "Certificate Management"
+      },
+      {
+        "id": "id-961b17b6",
+        "parentPermissionId": "id-79a7c0d8",
+        "permissionName": "Tagging"
+      },
+      {
+        "id": "id-f262e1ac",
+        "parentPermissionId": "",
+        "permissionName": "Approval Requests"
+      },
+      {
+        "id": "id-228c4dcf",
+        "parentPermissionId": "id-f262e1ac",
+        "permissionName": "L1"
+      },
+      {
+        "id": "id-22b371d0",
+        "parentPermissionId": "id-f262e1ac",
+        "permissionName": "L2"
+      },
+      {
+        "id": "id-71c0f762",
+        "parentPermissionId": "",
+        "permissionName": "Discovery"
+      },
+      {
+        "id": "id-6f727ba3",
+        "parentPermissionId": "",
+        "permissionName": "Manage Keys"
+      },
+      {
+        "id": "id-9e1e6d6b",
+        "parentPermissionId": "id-6f727ba3",
+        "permissionName": "Key Management"
+      },
+      {
+        "id": "id-dc1a0b1e",
+        "parentPermissionId": "",
+        "permissionName": "Certificates Configuration"
+      },
+      {
+        "id": "id-1216ec7e",
+        "parentPermissionId": "",
+        "permissionName": "Key Configuration"
+      },
+      {
+        "id": "id-ebf14fb3",
+        "parentPermissionId": "",
+        "permissionName": "Email Templates"
+      },
+      {
+        "id": "id-c41da948",
+        "parentPermissionId": "",
+        "permissionName": "CA Connectors"
+      },
+      {
+        "id": "id-47c4c52e",
+        "parentPermissionId": "",
+        "permissionName": "Certificate Reports"
+      },
+      {
+        "id": "id-d66447b9",
+        "parentPermissionId": "",
+        "permissionName": "Key Reports"
+      },
+      {
+        "id": "id-c396fc27",
+        "parentPermissionId": "",
+        "permissionName": "Logs"
+      }
+    ],
+    "headers": {
+      "access-control-allow-methods": "GET, POST",
+      "cache-control": "no-cache,no-store,private,must-revalidate,max-stale=0,post-check=0,pre-check=0",
+      "connection": "keep-alive",
+      "content-security-policy": "frame-ancestors 'self';manifest-src 'self';",
+      "content-type": "application/json",
+      "date": "Mon, 30 Nov 2026 14:12:28 GMT",
+      "expires": "Thu, 01 Jan 1970 00:00:00 GMT",
+      "pragma": "no-cache",
+      "referrer-policy": "origin-when-cross-origin",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
+      "transfer-encoding": "chunked",
+      "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "x-time-zone": "Z",
+      "x-xss-protection": "0; mode=block"
+    },
+    "status": 200
+  }
+}

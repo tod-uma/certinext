@@ -116,6 +116,30 @@ class CustomRole(CertiNextModel):
         return f"CustomRole(custom_role_id={self.custom_role_id!r}, custom_role_name={self.custom_role_name!r})"
 
 
+class RoleDetail(CertiNextModel):
+    """The body of ``GET /users/roles/{id}``, one custom role.
+
+    Carries the description and user count the list lacks, but **not the
+    role's name**: join on :attr:`CustomRole.custom_role_id` for that. Every
+    value arrives as a string (``isActive`` as ``"0"``/``"1"``,
+    ``mappedUsersCount`` as digits).
+    """
+
+    id: str | None = Field(default=None, alias="ID", description="Opaque role id (the list's ``customRoleId``).")
+    description: str | None = Field(default=None, alias="description", description="Free-text description.")
+    is_active: _OptionalFlag = Field(default=None, alias="isActive", description='Sent as ``"0"``/``"1"``.')
+    mapped_users_count: int | None = Field(
+        default=None, alias="mappedUsersCount", description="Users holding the role; sent as a digit string."
+    )
+
+    def __repr__(self) -> str:
+        """Return a concise developer representation."""
+        return (
+            f"RoleDetail(id={self.id!r}, is_active={self.is_active!r}, "
+            f"mapped_users_count={self.mapped_users_count!r})"
+        )
+
+
 class RolePermission(CertiNextModel):
     """One row of ``GET /users/roles/{id}/permissions``."""
 

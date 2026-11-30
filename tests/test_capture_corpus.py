@@ -20,6 +20,7 @@ contact emails. These tests pin the cases that once leaked or were mangled.
 """
 
 import importlib.util
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -196,6 +197,105 @@ class TestV3Payloads:
         assert fresh.sanitize({"description": text})["description"] == text
         out = fresh.sanitize({"description": text}, label_keys=frozenset({"description"}))["description"]
         assert out == fresh._pseudo_label(text)
+
+    def test_description_is_role_text_when_asked(self, fresh: ModuleType) -> None:
+        """A role description is scrubbed like a role name: known names go, functional text stays.
+
+        As an unconditional label it would make a role name that repeats it
+        count as a leak in the role list, where functional names are kept
+        (2026-11-30).
+        """
+        fresh.sanitize({"requestorName": "Pat Example"})  # an earlier endpoint introduces the name
+        out = fresh.sanitize(
+            {"description": "Pat Example View Only, ops.example.edu"}, role_keys=frozenset({"description"}),
+        )["description"]
+        assert "Pat Example" not in out and "ops.example.edu" not in out
+        assert out.startswith(fresh._pseudo_person("Pat Example")) and " View Only, " in out
+        assert fresh.sanitize({"description": "ISO Issuer"}, role_keys=frozenset({"description"})) == {
+            "description": "ISO Issuer"
+        }
+
+    def test_unseen_name_in_role_description_is_pseudonymized(self, fresh: ModuleType, tmp_path: Path) -> None:
+        """A name never seen under a key does not survive in a role description (Codex R3).
+
+        Free-text scrubbing only knows names already in ``_SEEN``; role text
+        fails closed instead, and the raw value is remembered so the leak
+        check searches for it.
+        """
+        raw = "Robin Unseen View Only"
+        out = fresh.sanitize({"description": raw}, role_keys=frozenset({"description"}))["description"]
+        assert out == fresh._pseudo_role(raw)
+        written = tmp_path / "v3-users-roles-detail.json"
+        written.write_text(json.dumps({"description": out}), encoding="utf-8")
+        assert fresh.leak_check([written]) == []
+        written.write_text(json.dumps({"description": raw}), encoding="utf-8")
+        assert fresh.leak_check([written])
+
+    @pytest.mark.parametrize("key", ["customRoleName", "roleName", "role"])
+    def test_unseen_name_as_role_name_is_pseudonymized(self, fresh: ModuleType, key: str) -> None:
+        """A role named after someone the run never saw is a Role- label, not raw text."""
+        assert fresh.sanitize({key: "Robin Unseen"}) == {key: fresh._pseudo_role("Robin Unseen")}
+
+    def test_custom_role_wrapper_keeps_its_form(self, fresh: ModuleType) -> None:
+        """``Custom Roles (<name>)`` maps its inner name like the bare customRoleName."""
+        out = fresh.sanitize({"users": [{"role": "Custom Roles (Robin Unseen)"}, {"role": "Custom Roles (API User)"}]})
+        assert [u["role"] for u in out["users"]] == [
+            f"Custom Roles ({fresh._pseudo_role('Robin Unseen')})", "Custom Roles (API User)",
+        ]
+
+    @pytest.mark.parametrize(
+        "raw",
+        ["123456", "Role-abcdef", "Name-1a2b3c Viewer", "Cred-1a2b3c", "Custom Roles (123456)"],
+    )
+    def test_role_text_without_a_known_word_fails_closed(
+        self, fresh: ModuleType, tmp_path: Path, raw: str
+    ) -> None:
+        """A bare number or raw pseudonym-shaped text is labelled and leak-checked (Codex R4).
+
+        Before the fix, a residue with no words passed ``all([])`` and every
+        ``Role-xxxxxx``-shaped token was stripped before the check, so these
+        were written raw and never remembered. Every value here was returned
+        raw at e990bf0 (Codex R5 checked that each case catches a regression).
+        """
+        out = fresh.sanitize({"customRoleName": raw})["customRoleName"]
+        assert out != raw
+        assert fresh._SEEN
+        clean = tmp_path / "clean.json"
+        clean.write_text(json.dumps({"customRoleName": out}), encoding="utf-8")
+        assert not fresh.leak_check([clean])
+        leaked = tmp_path / "leaked.json"
+        leaked.write_text(json.dumps({"customRoleName": raw}), encoding="utf-8")
+        assert fresh.leak_check([leaked])
+
+    @pytest.mark.parametrize("value", ["", "API User 2", "Read Only User", "ISO Issuer"])
+    def test_functional_role_text_stays_readable(self, fresh: ModuleType, value: str) -> None:
+        """Empty text, and allowlisted words with or without a number, are kept as is."""
+        assert fresh.sanitize({"roleName": value}) == {"roleName": value}
+
+    def test_role_named_for_a_known_person_keeps_their_pseudonym(self, fresh: ModuleType) -> None:
+        """A role that is only a remembered name maps to that person's pseudonym, as committed."""
+        fresh.sanitize({"requestorName": "Pat Example"})
+        assert fresh.sanitize({"customRoleName": "Pat Example"}) == {
+            "customRoleName": fresh._pseudo_person("Pat Example")
+        }
+
+    def test_committed_role_names_stay_readable(self, fresh: ModuleType) -> None:
+        """Every functional role name in the committed corpus passes the allowlist."""
+        for name in ("Manager", "Administrator", "Custom Role", "API User", "ISO Issuer"):
+            assert fresh.sanitize({"roleName": name}) == {"roleName": name}
+
+    def test_empty_id_stays_empty(self, fresh: ModuleType) -> None:
+        """An empty id means "none" and is not hashed into a fake one (employeeID, a tree root)."""
+        assert fresh.sanitize({"employeeID": "", "parentPermissionId": ""}) == {
+            "employeeID": "", "parentPermissionId": ""
+        }
+
+    def test_permission_tree_links_survive(self, fresh: ModuleType) -> None:
+        """A child's parentPermissionId maps to the same pseudonym as its parent's id."""
+        out = fresh.sanitize(
+            [{"id": "zQSk-1", "parentPermissionId": ""}, {"id": "aB_2", "parentPermissionId": "zQSk-1"}]
+        )
+        assert out[1]["parentPermissionId"] == out[0]["id"] != "zQSk-1"
 
     def test_credential_label_matches_in_audit_text(self, fresh: ModuleType) -> None:
         """A credential's label is replaced in audit text with the same pseudonym as in /apis."""

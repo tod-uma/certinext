@@ -11,6 +11,18 @@
     "body": {
       "customRoles": [
         {
+          "createdDate": "24 Nov 2026 (21:45)",
+          "customRoleId": "id-091ccc36",
+          "customRoleName": "Everything",
+          "status": "Inactive"
+        },
+        {
+          "createdDate": "24 Nov 2026 (21:39)",
+          "customRoleId": "id-4acd1bc0",
+          "customRoleName": "Name-dcecf2 View Only",
+          "status": "Active"
+        },
+        {
           "createdDate": "06 Oct 2026 (15:44)",
           "customRoleId": "id-461826c1",
           "customRoleName": "Org-93c7e0",
@@ -43,7 +55,7 @@
       ],
       "pageNumber": 1,
       "pageSize": 100,
-      "totalResults": 5
+      "totalResults": 7
     },
     "headers": {
       "access-control-allow-methods": "GET, POST",
@@ -51,7 +63,7 @@
       "connection": "keep-alive",
       "content-security-policy": "frame-ancestors 'self';manifest-src 'self';",
       "content-type": "application/json",
-      "date": "Mon, 23 Nov 2026 17:29:21 GMT",
+      "date": "Mon, 30 Nov 2026 14:11:07 GMT",
       "expires": "Thu, 01 Jan 1970 00:00:00 GMT",
       "pragma": "no-cache",
       "referrer-policy": "origin-when-cross-origin",

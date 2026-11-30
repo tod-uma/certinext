@@ -16,16 +16,15 @@
 
 from collections.abc import Iterable
 
-import structlog
-
+from ._log import get_logger
 from ._v3 import V3_BASE, iter_v3_rows, unwrap_v3
 from .client import CertiNextClient, path_segment
 from .exceptions import CertiNextAPIError  # noqa: F401 — referenced in Raises docstrings
-from .models.users import CustomRole, GroupMember, RolePermission, User, UserDetail
+from .models.users import CustomRole, GroupMember, RoleDetail, RolePermission, User, UserDetail
 
-__all__ = ["CustomRole", "GroupMember", "RolePermission", "User", "UserAccessor", "UserDetail"]
+__all__ = ["CustomRole", "GroupMember", "RoleDetail", "RolePermission", "User", "UserAccessor", "UserDetail"]
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 _PATH = f"{V3_BASE}/users"
 
@@ -97,6 +96,32 @@ class UserAccessor:
             self._client, f"{_PATH}/roles", "customRoles", page_size=page_size, size_param="recordLimit"
         )
         return [CustomRole.model_validate(r) for r in rows]
+
+    def get_role(self, custom_role_id: str) -> RoleDetail:
+        """Return one custom role's description, active flag and user count.
+
+        The body has no role name; take it from :meth:`list_roles`.
+
+        Not wrapped, deliberately (probed 2026-11-30):
+        ``GET users/roles/{id}/users`` ("Get mapped users") never lists the
+        users, only the same ``mappedUsersCount`` this returns; and
+        ``GET discovery/permissions/available`` is a fixed 20-entry tree whose
+        ids are not :attr:`RolePermission.permission_id` values, so it does not
+        describe what a role can hold.
+
+        Args:
+            custom_role_id: :attr:`CustomRole.custom_role_id`.
+
+        Returns:
+            The role detail.
+
+        Raises:
+            ValueError: If ``custom_role_id`` is not a single path segment.
+            CertiNextNotFoundError: If no role has that id.
+            CertiNextAPIError: On any other non-2xx API response.
+        """
+        body = self._client.get(f"{_PATH}/roles/{path_segment(custom_role_id)}")
+        return RoleDetail.model_validate(body)
 
     def role_permissions(self, custom_role_id: str) -> list[RolePermission]:
         """Return the permissions granted by one custom role.

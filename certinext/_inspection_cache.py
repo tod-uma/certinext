@@ -41,9 +41,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-import structlog
+from ._log import get_logger
 
-log = structlog.get_logger(__name__)
+log = get_logger(__name__)
 
 #: How long a cached download is trusted (ADR 0021, amending ADR 0019's 7 days).
 #: Entries are keyed by order and serial, so SANs and key never go stale; only

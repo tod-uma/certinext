@@ -48,7 +48,7 @@ from .ssl_certificates import (
     SslOrder,
     SslOrderStatus,
 )
-from .users import CustomRole, GroupMember, RolePermission, User, UserDetail
+from .users import CustomRole, GroupMember, RoleDetail, RolePermission, User, UserDetail
 from .v3_orders import V3CertificateInfo, V3IssuerCA, V3Order, V3OrderDetail, V3Requestor
 
 __all__ = [
@@ -91,6 +91,7 @@ __all__ = [
     "AuditLogEntry",
     "CustomRole",
     "GroupMember",
+    "RoleDetail",
     "RolePermission",
     "User",
     "UserDetail",

@@ -15,15 +15,14 @@
 from datetime import date
 from typing import Any
 
-import structlog
-
+from ._log import get_logger
 from .client import CertiNextClient
 from .exceptions import CertiNextAPIError  # noqa: F401 — referenced in Raises docstrings
 from .models.orders import CertificateStatus, OrderRecord
 
 __all__ = ["CertificateStatus", "OrderAccessor", "OrderRecord"]
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 _BASE = "/api/certinext/v2/reports/orders"
 

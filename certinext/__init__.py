@@ -113,7 +113,7 @@ from .ssl_certificates import (
     SslOrder,
     SslOrderStatus,
 )
-from .users import CustomRole, GroupMember, RolePermission, User, UserAccessor, UserDetail
+from .users import CustomRole, GroupMember, RoleDetail, RolePermission, User, UserAccessor, UserDetail
 from .v3_orders import V3CertificateInfo, V3IssuerCA, V3Order, V3OrderAccessor, V3OrderDetail, V3Requestor
 
 # Python 3.10 is deprecated (ADR 0027): still supported and tested, but it will
@@ -308,6 +308,7 @@ __all__ = [
     "AuditLogEntry",
     "CustomRole",
     "GroupMember",
+    "RoleDetail",
     "RolePermission",
     "User",
     "UserAccessor",

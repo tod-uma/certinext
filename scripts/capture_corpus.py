@@ -69,6 +69,15 @@ The mapping (see :data:`_KEY_RULES` and the ``_pseudo_*`` functions):
   :data:`_ACTIVITY_RULES`, which catch deleted objects no list returns.
 - **API credential descriptions** — ``Cred-<6 hex>`` labels (they embed
   people's and hosts' names); the same label is used in audit text.
+- **Role names and custom-role descriptions** — once remembered names,
+  emails and hostnames are scrubbed, kept only when every remaining word is
+  in :data:`_ROLE_WORDS` (``Administrator``, ``ISO Issuer``, ``API User 2``)
+  and a remaining number sits beside at least one such word; otherwise a
+  ``Role-<6 hex>`` label. A role named after someone never seen under a key,
+  or a bare number, is therefore never written as is. Raw text shaped like a
+  pseudonym gets no special treatment: ``Role-abcdef`` and ``Cred-1a2b3c``
+  are labelled (their hex is not an allowed word), while ``Role-123456`` is
+  kept, like ``Role 4821937`` (:func:`_scrub_role`).
 
 After writing, :func:`leak_check` searches each written file for every raw
 value replaced during the run and fails the capture on a hit, reporting the
@@ -160,6 +169,9 @@ _ID_KEYS = {
     # users/groups/members query parameter.
     "auditlogid", "userid", "userids", "customroleid", "credentialid",
     "discoveryresultid", "externalordernumber", "employeeid",
+    # discovery/permissions/available: a tree, so the parent link must map
+    # to the same pseudonym as the parent's own ``id``.
+    "parentpermissionid",
 }
 
 #: Identifier values that are vendor literals, not account data. They pass
@@ -181,10 +193,32 @@ _FREE_TEXT_KEYS = {
     # hostnames ("User information of <name> updated"); the discovery fields
     # can carry scanner hostnames.
     "activity", "virtualhost", "discoveredfrom", "botname",
-    # Custom role names: usually functional ("Administrator"), but a role
-    # made for one person can carry that person's name (sandbox, 2026-11-23).
-    "role", "rolename", "customrolename",
 }
+
+#: JSON keys whose string values are role names. Usually functional
+#: ("Administrator"), but a role made for one person can carry that person's
+#: name (sandbox, 2026-11-23), and nothing guarantees the person was seen
+#: under a key earlier in the run. So these fail closed (:func:`_scrub_role`):
+#: a value stays readable only when every word left after the known-name scrub
+#: is in :data:`_ROLE_WORDS` and any number left sits beside such a word;
+#: anything else becomes a ``Role-<6 hex>`` label.
+_ROLE_KEYS = {"role", "rolename", "customrolename"}
+
+#: Words a readable role name or role description may consist of. Extend it
+#: when a capture pseudonymizes a role that is plainly functional; a missing
+#: word only costs readability, never a leak.
+_ROLE_WORDS = {
+    "access", "account", "accounts", "admin", "administrator", "api", "approver",
+    "auditor", "custom", "issuer", "iso", "manager", "only", "operator", "read",
+    "reader", "requester", "requestor", "role", "roles", "service", "user",
+    "users", "view", "viewer",
+}
+
+#: The vendor's display form of a custom role in user payloads.
+_CUSTOM_ROLE_WRAPPER = re.compile(r"^(Custom Roles \()(.+)(\))$")
+
+#: A pseudonym this module writes for a person, organization, credential or role.
+_PSEUDONYM = re.compile(r"\b(?:Name|Org|Cred|Role)-[0-9a-f]{6}\b")
 
 #: Raw value -> pseudonym for every person name, organization/group name,
 #: email and domain the sanitizer has pseudonymized during this run. Free
@@ -267,9 +301,11 @@ def _pseudo_id(value: Any) -> Any:
     Integers (and all-digit strings) map to a same-width number derived from
     the hash — as int or str to match the input — so downstream ``int()``
     parsing and shape expectations still hold. Other strings map to
-    ``id-<8 hex>``.
+    ``id-<8 hex>``. An empty string stays empty: it means "no id" (an
+    unset ``employeeID``, a tree root's ``parentPermissionId``), and hashing
+    it would invent one.
     """
-    if isinstance(value, bool) or value is None or value in _SENTINEL_IDS:
+    if isinstance(value, bool) or value is None or value == "" or value in _SENTINEL_IDS:
         return value
     if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
         digits = len(str(abs(int(value))))
@@ -320,7 +356,12 @@ def _pseudo_label(value: str) -> str:
     return f"Cred-{_hash(value, 6)}"
 
 
-_PSEUDO_BY_KIND = {"person": _pseudo_person, "org": _pseudo_org, "label": _pseudo_label}
+def _pseudo_role(value: str) -> str:
+    """Pseudonymize a role name or description that is not plainly functional."""
+    return f"Role-{_hash(value, 6)}"
+
+
+_PSEUDO_BY_KIND = {"person": _pseudo_person, "org": _pseudo_org, "label": _pseudo_label, "role": _pseudo_role}
 
 
 def reset_seen() -> None:
@@ -414,6 +455,42 @@ def _scrub_text(value: str) -> str:
     return _EMBEDDED_NAME.sub(repl, _scrub_known_terms(value))
 
 
+def _scrub_role(value: str) -> str:
+    """Pseudonymize a role name or role description, failing closed.
+
+    Remembered names are replaced and embedded emails and hostnames are
+    pseudonymized, as for free text. What is left once those are removed
+    (the residue) decides the outcome: the scrubbed value is kept only if
+    every token there that contains a letter is in :data:`_ROLE_WORDS`, and
+    a residue holding digits must also hold at least one such word
+    (``API User 2`` stays; a bare ``123456`` does not). Anything else turns
+    the whole raw value into a remembered ``Role-<6 hex>`` label that
+    :func:`leak_check` searches for. Only pseudonyms this run produced are
+    removed before the check: pseudonym-shaped text in the raw value
+    (``Role-abcdef``) is judged like any other token, and its hex part is
+    not an allowed word; an all-digit suffix is a number, so ``Role-123456``
+    is kept, like ``Role 4821937``. The vendor's ``Custom Roles (<name>)`` display form
+    is unwrapped first, so the inner name maps to the same pseudonym as the
+    bare ``customRoleName``.
+
+    Args:
+        value: The role name or description.
+
+    Returns:
+        The scrubbed value, or its ``Role-`` pseudonym.
+    """
+    wrapped = _CUSTOM_ROLE_WRAPPER.match(value)
+    if wrapped:
+        return wrapped.group(1) + _scrub_role(wrapped.group(2)) + wrapped.group(3)
+    known = _known_term_pattern()
+    residue = _EMBEDDED_NAME.sub(" ", known.sub(" ", value) if known else value)
+    tokens = re.findall(r"[^\W_]+", residue)
+    words = [t for t in tokens if not t.isdigit()]
+    if all(w.lower() in _ROLE_WORDS for w in words) and (words or not tokens):
+        return _scrub_text(value)
+    return _keep("role", value, _pseudo_role(value))
+
+
 def _scrub_activity(value: str) -> str:
     """Pseudonymize an audit-log ``activity`` string.
 
@@ -430,7 +507,7 @@ def _scrub_activity(value: str) -> str:
         def repl(m: re.Match[str], kind: str = kind) -> str:
             """Replace the middle group with its pseudonym, keeping the prefix and suffix."""
             name = m.group(2)
-            if re.fullmatch(r"(?:Name|Org|Cred)-[0-9a-f]{6}", name):
+            if _PSEUDONYM.fullmatch(name):
                 return m.group(0)
             return m.group(1) + _keep(kind, name, _PSEUDO_BY_KIND[kind](name)) + m.group(3)
 
@@ -445,7 +522,11 @@ def _keep(kind: str, value: str, pseudo: str) -> str:
 
 
 def sanitize(
-    node: Any, *, org_name_keys: bool = False, label_keys: frozenset[str] = frozenset()
+    node: Any,
+    *,
+    org_name_keys: bool = False,
+    label_keys: frozenset[str] = frozenset(),
+    role_keys: frozenset[str] = frozenset(),
 ) -> Any:
     """Recursively pseudonymize a JSON structure per the documented mapping.
 
@@ -460,13 +541,16 @@ def sanitize(
         label_keys: Lower-case keys whose values are credential labels for
             this payload only (``description`` on API credentials; applying it
             everywhere would also replace product descriptions).
+        role_keys: Lower-case keys treated as role text for this payload
+            only, like :data:`_ROLE_KEYS` (``description`` on a custom role,
+            which can repeat a role name and can name a person).
 
     Returns:
         A sanitized deep copy; the input is not modified.
     """
     def again(child: Any) -> Any:
         """Recurse with the same options."""
-        return sanitize(child, org_name_keys=org_name_keys, label_keys=label_keys)
+        return sanitize(child, org_name_keys=org_name_keys, label_keys=label_keys, role_keys=role_keys)
 
     if isinstance(node, dict):
         # A dict with an email/phone sibling is a contact record: its bare
@@ -482,6 +566,8 @@ def sanitize(
                     out[key] = _keep("label", value, _pseudo_label(value))
                 elif lk == "activity":
                     out[key] = _scrub_activity(value)
+                elif lk in _ROLE_KEYS or lk in role_keys:
+                    out[key] = _scrub_role(value)
                 elif lk in _FREE_TEXT_KEYS:
                     out[key] = _scrub_text(value)
                 elif lk in _EMAIL_KEYS or _looks_like_email(value):
@@ -725,13 +811,14 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
         org_names: bool = False,
         optional_404: bool = False,
         label_keys: frozenset[str] = frozenset(),
+        role_keys: frozenset[str] = frozenset(),
     ) -> Any:
         """Capture one endpoint; record failures without aborting the run.
 
         ``optional_404`` turns a 404 into a note instead of a failure, for
         reads the vendor is known to refuse for some records; the existing
-        fixture for that slug is left as it was. ``label_keys`` is
-        passed to :func:`sanitize`.
+        fixture for that slug is left as it was. ``label_keys`` and
+        ``role_keys`` are passed to :func:`sanitize`.
 
         Every fetched body is sanitized once before the ``only`` filter, even
         when it isn't written, so the names it contains are remembered and
@@ -752,7 +839,7 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
         except ValueError:
             body = resp.text
         captured[slug] = body
-        sanitize(body, org_name_keys=org_names, label_keys=label_keys)  # remember names
+        sanitize(body, org_name_keys=org_names, label_keys=label_keys, role_keys=role_keys)  # remember names
         if only is not None and not slug.startswith(only):
             return body
         headers = {k: v for k, v in resp.headers.items() if k.lower() not in _DROP_HEADERS}
@@ -761,7 +848,7 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
             "response": {
                 "status": resp.status_code,
                 "headers": headers,
-                "body": sanitize(body, org_name_keys=org_names, label_keys=label_keys),
+                "body": sanitize(body, org_name_keys=org_names, label_keys=label_keys, role_keys=role_keys),
             },
         }
         target = out_dir / f"{slug}.json"
@@ -876,6 +963,13 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
     )
     if role_ids:
         one("v3-users-roles-permissions", f"{v3}/users/roles/{role_ids[0]}/permissions")
+        # A custom role's description can repeat a role name or name a person,
+        # so it fails closed like customRoleName (see _scrub_role).
+        one("v3-users-roles-detail", f"{v3}/users/roles/{role_ids[0]}", role_keys=frozenset({"description"}))
+        # Kept as evidence: despite "Get mapped users", only a count comes back.
+        one("v3-users-roles-users", f"{v3}/users/roles/{role_ids[0]}/users")
+    # A fixed 20-entry tree whose ids are not role permission ids (2026-11-30).
+    one("v3-discovery-permissions-available", f"{v3}/discovery/permissions/available")
 
     v3_orders = one("v3-orders", f"{v3}/orders", {"pageNumber": 1, "pageSize": 100})
     # orders/{id} takes orderId; orderNumber returns 404 "No such order".
