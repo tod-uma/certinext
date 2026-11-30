@@ -69,10 +69,13 @@ The mapping (see :data:`_KEY_RULES` and the ``_pseudo_*`` functions):
   :data:`_ACTIVITY_RULES`, which catch deleted objects no list returns.
 - **API credential descriptions** — ``Cred-<6 hex>`` labels (they embed
   people's and hosts' names); the same label is used in audit text.
-- **Role names and custom-role descriptions** — kept only when every word is
-  in :data:`_ROLE_WORDS` (``Administrator``, ``ISO Issuer``); otherwise a
-  ``Role-<6 hex>`` label, so a person's name that was never seen under a key
-  cannot be written raw.
+- **Role names and custom-role descriptions** — once remembered names,
+  emails and hostnames are scrubbed, kept only when every remaining word is
+  in :data:`_ROLE_WORDS` (``Administrator``, ``ISO Issuer``, ``API User 2``)
+  and a remaining number sits beside at least one such word; otherwise a
+  ``Role-<6 hex>`` label. A role named after someone never seen under a key,
+  a bare number, or raw text shaped like a pseudonym is therefore never
+  written as is (:func:`_scrub_role`).
 
 After writing, :func:`leak_check` searches each written file for every raw
 value replaced during the run and fails the capture on a hit, reporting the
@@ -195,7 +198,8 @@ _FREE_TEXT_KEYS = {
 #: name (sandbox, 2026-11-23), and nothing guarantees the person was seen
 #: under a key earlier in the run. So these fail closed (:func:`_scrub_role`):
 #: a value stays readable only when every word left after the known-name scrub
-#: is in :data:`_ROLE_WORDS`; anything else becomes a ``Role-<6 hex>`` label.
+#: is in :data:`_ROLE_WORDS` and any number left sits beside such a word;
+#: anything else becomes a ``Role-<6 hex>`` label.
 _ROLE_KEYS = {"role", "rolename", "customrolename"}
 
 #: Words a readable role name or role description may consist of. Extend it
@@ -453,13 +457,18 @@ def _scrub_role(value: str) -> str:
     """Pseudonymize a role name or role description, failing closed.
 
     Remembered names are replaced and embedded emails and hostnames are
-    pseudonymized, as for free text. The result is kept only if every word
-    left outside those pseudonyms is in :data:`_ROLE_WORDS`; otherwise the
-    whole raw value becomes a remembered ``Role-<6 hex>`` label, so a name
-    never seen under a key (a role made for someone who is not a user) cannot
-    be written raw and :func:`leak_check` searches for it. The vendor's
-    ``Custom Roles (<name>)`` display form is unwrapped first, so the inner
-    name maps to the same pseudonym as the bare ``customRoleName``.
+    pseudonymized, as for free text. What is left once those are removed
+    (the residue) decides the outcome: the scrubbed value is kept only if
+    every token there that contains a letter is in :data:`_ROLE_WORDS`, and
+    a residue holding digits must also hold at least one such word
+    (``API User 2`` stays; a bare ``123456`` does not). Anything else turns
+    the whole raw value into a remembered ``Role-<6 hex>`` label that
+    :func:`leak_check` searches for. Only pseudonyms this run produced are
+    removed before the check: pseudonym-shaped text in the raw value
+    (``Role-abcdef``) is judged like any other token, and its hex part is
+    not an allowed word. The vendor's ``Custom Roles (<name>)`` display form
+    is unwrapped first, so the inner name maps to the same pseudonym as the
+    bare ``customRoleName``.
 
     Args:
         value: The role name or description.
@@ -470,8 +479,11 @@ def _scrub_role(value: str) -> str:
     wrapped = _CUSTOM_ROLE_WRAPPER.match(value)
     if wrapped:
         return wrapped.group(1) + _scrub_role(wrapped.group(2)) + wrapped.group(3)
-    residue = _EMBEDDED_NAME.sub(" ", _PSEUDONYM.sub(" ", _scrub_known_terms(value)))
-    if all(word.lower() in _ROLE_WORDS for word in re.findall(r"[^\W\d_]+", residue)):
+    known = _known_term_pattern()
+    residue = _EMBEDDED_NAME.sub(" ", known.sub(" ", value) if known else value)
+    tokens = re.findall(r"[^\W_]+", residue)
+    words = [t for t in tokens if not t.isdigit()]
+    if all(w.lower() in _ROLE_WORDS for w in words) and (words or not tokens):
         return _scrub_text(value)
     return _keep("role", value, _pseudo_role(value))
 

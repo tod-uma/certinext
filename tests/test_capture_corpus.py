@@ -243,6 +243,38 @@ class TestV3Payloads:
             f"Custom Roles ({fresh._pseudo_role('Robin Unseen')})", "Custom Roles (API User)",
         ]
 
+    @pytest.mark.parametrize(
+        "raw",
+        ["123456", "Role-abcdef", "Name-1a2b3c Viewer", "Robin 42", "Custom Roles (123456)"],
+    )
+    def test_role_text_without_a_known_word_fails_closed(
+        self, fresh: ModuleType, tmp_path: Path, raw: str
+    ) -> None:
+        """A bare number or raw pseudonym-shaped text is labelled and leak-checked (Codex R4).
+
+        Before the fix, a residue with no words passed ``all([])`` and every
+        ``Role-xxxxxx``-shaped token was stripped before the check, so these
+        were written raw and never remembered.
+        """
+        out = fresh.sanitize({"customRoleName": raw})["customRoleName"]
+        assert out != raw
+        assert fresh._SEEN
+        written = tmp_path / "v3-users-roles.json"
+        written.write_text(json.dumps({"customRoleName": raw}), encoding="utf-8")
+        assert fresh.leak_check([written])
+
+    @pytest.mark.parametrize("value", ["", "API User 2", "Read Only User", "ISO Issuer"])
+    def test_functional_role_text_stays_readable(self, fresh: ModuleType, value: str) -> None:
+        """Empty text, and allowlisted words with or without a number, are kept as is."""
+        assert fresh.sanitize({"roleName": value}) == {"roleName": value}
+
+    def test_role_named_for_a_known_person_keeps_their_pseudonym(self, fresh: ModuleType) -> None:
+        """A role that is only a remembered name maps to that person's pseudonym, as committed."""
+        fresh.sanitize({"requestorName": "Pat Example"})
+        assert fresh.sanitize({"customRoleName": "Pat Example"}) == {
+            "customRoleName": fresh._pseudo_person("Pat Example")
+        }
+
     def test_committed_role_names_stay_readable(self, fresh: ModuleType) -> None:
         """Every functional role name in the committed corpus passes the allowlist."""
         for name in ("Manager", "Administrator", "Custom Role", "API User", "ISO Issuer"):
