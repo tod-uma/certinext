@@ -295,6 +295,15 @@ class TestUsers:
         assert client.get.call_args.args[0] == f"/api/v3/certinext/users/roles/{role_id}/permissions"
         assert len(perms) == len(perms_body["permissions"])
 
+    def test_get_role_parses_string_values(self) -> None:
+        """users/roles/{id}: the "0"/"1" flag and digit-string count become bool and int."""
+        client = _client(_body("v3-users-roles-detail.json"))
+        role = UserAccessor(client).get_role("id-abc")
+        assert client.get.call_args.args[0] == "/api/v3/certinext/users/roles/id-abc"
+        assert isinstance(role.is_active, bool)
+        assert isinstance(role.mapped_users_count, int)
+        assert role.id
+
     def test_group_members_joins_user_ids(self) -> None:
         """userIds is sent comma-separated."""
         client = _client(_body("v3-users-groups-members.json"))
@@ -352,6 +361,14 @@ class TestPathSegmentGuard:
         client = _client()
         with pytest.raises(ValueError):
             UserAccessor(client).role_permissions(bad)
+        client.get.assert_not_called()
+
+    @pytest.mark.parametrize("bad", _BAD_IDS)
+    def test_get_role_rejects(self, bad: str) -> None:
+        """users/roles/{id} refuses a non-segment id before any request."""
+        client = _client()
+        with pytest.raises(ValueError):
+            UserAccessor(client).get_role(bad)
         client.get.assert_not_called()
 
 

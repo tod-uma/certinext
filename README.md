@@ -2510,6 +2510,7 @@ users = sess.users.get_list()
 details = sess.users.list_detailed()       # extra fields: designation, is_active, user_blocked, ...
 for role in sess.users.list_roles():
     perms = sess.users.role_permissions(role.custom_role_id)
+    detail = sess.users.get_role(role.custom_role_id)  # description, is_active, mapped_users_count (no name)
 # First page only (paging params unverified); logs v3_members_incomplete if partial
 members = sess.users.group_members(user_ids=[u.user_id for u in users[:5]])
 

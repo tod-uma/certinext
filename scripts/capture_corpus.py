@@ -160,6 +160,9 @@ _ID_KEYS = {
     # users/groups/members query parameter.
     "auditlogid", "userid", "userids", "customroleid", "credentialid",
     "discoveryresultid", "externalordernumber", "employeeid",
+    # discovery/permissions/available: a tree, so the parent link must map
+    # to the same pseudonym as the parent's own ``id``.
+    "parentpermissionid",
 }
 
 #: Identifier values that are vendor literals, not account data. They pass
@@ -267,9 +270,11 @@ def _pseudo_id(value: Any) -> Any:
     Integers (and all-digit strings) map to a same-width number derived from
     the hash — as int or str to match the input — so downstream ``int()``
     parsing and shape expectations still hold. Other strings map to
-    ``id-<8 hex>``.
+    ``id-<8 hex>``. An empty string stays empty: it means "no id" (an
+    unset ``employeeID``, a tree root's ``parentPermissionId``), and hashing
+    it would invent one.
     """
-    if isinstance(value, bool) or value is None or value in _SENTINEL_IDS:
+    if isinstance(value, bool) or value is None or value == "" or value in _SENTINEL_IDS:
         return value
     if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
         digits = len(str(abs(int(value))))
@@ -445,7 +450,11 @@ def _keep(kind: str, value: str, pseudo: str) -> str:
 
 
 def sanitize(
-    node: Any, *, org_name_keys: bool = False, label_keys: frozenset[str] = frozenset()
+    node: Any,
+    *,
+    org_name_keys: bool = False,
+    label_keys: frozenset[str] = frozenset(),
+    text_keys: frozenset[str] = frozenset(),
 ) -> Any:
     """Recursively pseudonymize a JSON structure per the documented mapping.
 
@@ -460,13 +469,16 @@ def sanitize(
         label_keys: Lower-case keys whose values are credential labels for
             this payload only (``description`` on API credentials; applying it
             everywhere would also replace product descriptions).
+        text_keys: Lower-case keys treated as free text for this payload
+            only, like :data:`_FREE_TEXT_KEYS` (``description`` on a custom
+            role, which can repeat a role name that must stay readable).
 
     Returns:
         A sanitized deep copy; the input is not modified.
     """
     def again(child: Any) -> Any:
         """Recurse with the same options."""
-        return sanitize(child, org_name_keys=org_name_keys, label_keys=label_keys)
+        return sanitize(child, org_name_keys=org_name_keys, label_keys=label_keys, text_keys=text_keys)
 
     if isinstance(node, dict):
         # A dict with an email/phone sibling is a contact record: its bare
@@ -482,7 +494,7 @@ def sanitize(
                     out[key] = _keep("label", value, _pseudo_label(value))
                 elif lk == "activity":
                     out[key] = _scrub_activity(value)
-                elif lk in _FREE_TEXT_KEYS:
+                elif lk in _FREE_TEXT_KEYS or lk in text_keys:
                     out[key] = _scrub_text(value)
                 elif lk in _EMAIL_KEYS or _looks_like_email(value):
                     out[key] = _keep("email", value, _pseudo_email(value))
@@ -725,13 +737,14 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
         org_names: bool = False,
         optional_404: bool = False,
         label_keys: frozenset[str] = frozenset(),
+        text_keys: frozenset[str] = frozenset(),
     ) -> Any:
         """Capture one endpoint; record failures without aborting the run.
 
         ``optional_404`` turns a 404 into a note instead of a failure, for
         reads the vendor is known to refuse for some records; the existing
-        fixture for that slug is left as it was. ``label_keys`` is
-        passed to :func:`sanitize`.
+        fixture for that slug is left as it was. ``label_keys`` and
+        ``text_keys`` are passed to :func:`sanitize`.
 
         Every fetched body is sanitized once before the ``only`` filter, even
         when it isn't written, so the names it contains are remembered and
@@ -752,7 +765,7 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
         except ValueError:
             body = resp.text
         captured[slug] = body
-        sanitize(body, org_name_keys=org_names, label_keys=label_keys)  # remember names
+        sanitize(body, org_name_keys=org_names, label_keys=label_keys, text_keys=text_keys)  # remember names
         if only is not None and not slug.startswith(only):
             return body
         headers = {k: v for k, v in resp.headers.items() if k.lower() not in _DROP_HEADERS}
@@ -761,7 +774,7 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
             "response": {
                 "status": resp.status_code,
                 "headers": headers,
-                "body": sanitize(body, org_name_keys=org_names, label_keys=label_keys),
+                "body": sanitize(body, org_name_keys=org_names, label_keys=label_keys, text_keys=text_keys),
             },
         }
         target = out_dir / f"{slug}.json"
@@ -876,6 +889,13 @@ def capture(client: CertiNextClient, out_dir: Path, raw_dir: Path | None, only: 
     )
     if role_ids:
         one("v3-users-roles-permissions", f"{v3}/users/roles/{role_ids[0]}/permissions")
+        # A custom role's description is free text that can name a person, and
+        # can repeat a role name, so it is scrubbed like customRoleName.
+        one("v3-users-roles-detail", f"{v3}/users/roles/{role_ids[0]}", text_keys=frozenset({"description"}))
+        # Kept as evidence: despite "Get mapped users", only a count comes back.
+        one("v3-users-roles-users", f"{v3}/users/roles/{role_ids[0]}/users")
+    # A fixed 20-entry tree whose ids are not role permission ids (2026-11-30).
+    one("v3-discovery-permissions-available", f"{v3}/discovery/permissions/available")
 
     v3_orders = one("v3-orders", f"{v3}/orders", {"pageNumber": 1, "pageSize": 100})
     # orders/{id} takes orderId; orderNumber returns 404 "No such order".

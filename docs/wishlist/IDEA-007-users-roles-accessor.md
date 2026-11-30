@@ -1,8 +1,28 @@
 # IDEA-007: Users/roles/permissions accessor
 
-- **Status:** Proposed (coordinating issue: #22)
+- **Status:** ADR [0030](../adr/0030-v3-accessors-beside-v2-verified-filters-utc-dates.md) (implemented in 1.5.0rc1/rc2; coordinating issue: #22)
 - **Created:** 2026-07-22
-- **Updated:** 2026-11-20
+- **Updated:** 2026-11-30
+
+> **Outcome (2026-11-30):** shipped as `session.users` (`UserAccessor`).
+> 1.5.0rc1 wrapped `users`, `users/detailed`, `users/roles`,
+> `users/roles/{id}/permissions` and `users/groups/members` (which takes a
+> `userIds` query parameter, not the `/{userId}` path planned below). 1.5.0rc2
+> added `get_role()` for `users/roles/{id}`. Probed live and deliberately
+> **not** wrapped:
+>
+> - `users/roles/{id}/users` ("Get mapped users") returns only
+>   `mappedUsersCount`, never the users, even for a role with 4 users;
+>   `get_role()` already carries that count.
+> - `discovery/permissions/available` is a fixed 20-entry tree that ignores
+>   paging, and its ids are not role `permissionId`s, so its meaning is
+>   unknown. Wrap it when a use for it appears.
+> - `discovery/permissions/groups` is empty on this tenant, so there is no
+>   detail shape to model (ADR 0005).
+>
+> Fixtures: `tests/fixtures/corpus/prod/v3-users-roles-*.json` and
+> `v3-discovery-permissions-available.json`. The text below is the original
+> proposal.
 
 > **2026-11-20 update:** the vendor moved this module from `/api/v2/certinext/`
 > to `/api/v3/certinext/` in the 2026-10-21 spec refresh. The paths below were

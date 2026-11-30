@@ -197,6 +197,35 @@ class TestV3Payloads:
         out = fresh.sanitize({"description": text}, label_keys=frozenset({"description"}))["description"]
         assert out == fresh._pseudo_label(text)
 
+    def test_description_is_free_text_when_asked(self, fresh: ModuleType) -> None:
+        """A role description is scrubbed like a role name: known names go, the rest stays readable.
+
+        As a label it would make a role name that repeats it count as a leak
+        in the role list, where names are deliberately kept (2026-11-30).
+        """
+        fresh.sanitize({"requestorName": "Pat Example"})  # an earlier endpoint introduces the name
+        out = fresh.sanitize(
+            {"description": "Pat Example View Only, see ops.example.edu"}, text_keys=frozenset({"description"}),
+        )["description"]
+        assert "Pat Example" not in out and "ops.example.edu" not in out
+        assert out.startswith(fresh._pseudo_person("Pat Example")) and " View Only, see " in out
+        assert fresh.sanitize({"description": "ISO Issuer"}, text_keys=frozenset({"description"})) == {
+            "description": "ISO Issuer"
+        }
+
+    def test_empty_id_stays_empty(self, fresh: ModuleType) -> None:
+        """An empty id means "none" and is not hashed into a fake one (employeeID, a tree root)."""
+        assert fresh.sanitize({"employeeID": "", "parentPermissionId": ""}) == {
+            "employeeID": "", "parentPermissionId": ""
+        }
+
+    def test_permission_tree_links_survive(self, fresh: ModuleType) -> None:
+        """A child's parentPermissionId maps to the same pseudonym as its parent's id."""
+        out = fresh.sanitize(
+            [{"id": "zQSk-1", "parentPermissionId": ""}, {"id": "aB_2", "parentPermissionId": "zQSk-1"}]
+        )
+        assert out[1]["parentPermissionId"] == out[0]["id"] != "zQSk-1"
+
     def test_credential_label_matches_in_audit_text(self, fresh: ModuleType) -> None:
         """A credential's label is replaced in audit text with the same pseudonym as in /apis."""
         fresh.sanitize({"credentials": [{"description": "pat-desktop"}]}, label_keys=frozenset({"description"}))
