@@ -429,16 +429,20 @@ class TestRequireComplete:
         ("pages", "seen", "total"),
         [
             ([None], 0, None),
+            (["oops"], 0, None),
             ([{"unexpected": []}], 0, None),
             ([{"x": "oops", "totalResults": 5}], 0, 5),
             ([_page("x", range(0, 2), None), {"unexpected": []}], 2, None),
+            ([_page("x", range(0, 2), None), {"x": "oops"}], 2, None),
             ([_page("x", range(0, 2), 9), {"unexpected": []}], 2, 9),
         ],
         ids=[
             "first-page-null",
+            "first-page-scalar",
             "first-page-missing-key",
             "first-page-key-not-list",
             "after-no-total",
+            "key-not-list-after-no-total",
             "short-of-total",
         ],
     )

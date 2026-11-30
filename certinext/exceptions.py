@@ -420,7 +420,8 @@ class CertiNextIncompleteListError(RuntimeError):
       the total was reached, or when it sent no total at all. This is
       detected from the rows themselves, independent of the total.
     - ``"unexpected_envelope"``: a 200 response in an unexpected shape (not a
-      list, or a dict without the list key) ended the walk before the total
+      list or a dict, or a dict whose list key is missing or does not hold a
+      list) ended the walk before the total
       was reached, or when no total had been sent. A changed envelope is not
       proof the list is empty.
 
