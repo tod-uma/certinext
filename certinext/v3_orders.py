@@ -88,7 +88,8 @@ class V3OrderAccessor:
         )
         return [V3Order.model_validate(r) for r in rows]
 
-    def get_list(self, page_size: int = 100, *, exclude_ignored: bool | None = None, require_complete: bool = False
+    def get_list(
+        self, page_size: int = 100, *, exclude_ignored: bool | None = None, require_complete: bool = False
     ) -> list[V3Order]:
         """Return every v3 order, fetching all pages.
 
