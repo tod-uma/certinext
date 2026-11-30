@@ -1,6 +1,6 @@
 ---
 name: certinext-api-bugs
-description: Known CertiNext vendor API bugs and quirks in certificate ordering (SSL.com, X-Product-Code, EMS-1162) and in domain listing and filtering. Use when editing certinext/ssl_certificates.py, certinext/domains.py, certinext/cli/issue_cert.py, dcv_update.py, or README.md sections about ordering certificates or listing domains, or when an order fails with EMS-1162 Invalid Product Code. Also when creating SSL.com domain records or debugging dns-persist DCV (a 400 on create, a verify that 422s with MPIC failed, or `policy=wildcard`). Also for the v3 CLM paths (`/api/v3/certinext/` orders, audit-logs, users, roles, apis, discovery), their paging parameters, 404 on `orders/{id}`, 400 on `users/groups/members`, or when capturing fixtures with `scripts/capture_corpus.py` or probing a credential with `scripts/probe_access.py`. Also when setting up a read-only or service API user, choosing its role permissions or group, or when a new credential's lists come back empty.
+description: Known CertiNext vendor API bugs and quirks in certificate ordering (SSL.com, X-Product-Code, EMS-1162) and in domain listing and filtering. Use when editing certinext/ssl_certificates.py, certinext/domains.py, certinext/cli/issue_cert.py, dcv_update.py, or README.md sections about ordering certificates or listing domains, or when an order fails with EMS-1162 Invalid Product Code. Also when creating SSL.com domain records or debugging dns-persist DCV (a 400 on create, a verify that 422s with MPIC failed, or `policy=wildcard`). Also for the v3 CLM paths (`/api/v3/certinext/` orders, audit-logs, users, roles, apis, discovery), their paging parameters, 404 on `orders/{id}`, 400 on `users/groups/members`, role detail and mapped users, `discovery/permissions`, or the `x-correlation-id` header vendor support asks for, or when capturing fixtures with `scripts/capture_corpus.py` or probing a credential with `scripts/probe_access.py`. Also when setting up a read-only or service API user, choosing its role permissions or group, or when a new credential's lists come back empty.
 ---
 
 ## Ordering from SSL.com (GitLab #39, vendor #187868, ADR 0020 amendment)
@@ -108,30 +108,10 @@ Resolved below; it's expected behavior, not something to work around.)
 
 ## Resolved
 
-**`search` on `GET /api/certinext/v2/domains`** — [GitLab issue #2](https://gitlab.its.maine.edu/sysadmin/python-libs/certinext/-/issues/2),
-closed. History: returned everything regardless of value until ~2026-05;
-exact-FQDN fixed 2026-06-05; substring matching fixed in sandbox 2026-07-02;
-confirmed fixed in **production** too 2026-07-08 (probe R01). `search` is
-now reliable server-side for exact-FQDN and substring (LIKE) matching in
-both environments. It's still substring-only, not regex — `get_list()`'s
-`pattern` param stays for cases `search` can't express (alternation,
-anchoring, wildcards); that's a deliberate feature now, not a workaround for
-this bug.
-
-**`dcvStatus`/`domainStatus` enum discrepancies** — [GitLab issue #6](https://gitlab.its.maine.edu/sysadmin/python-libs/certinext/-/issues/6),
-closed 2026-07-10. Not vendor bugs: the Postman collection (hand-maintained)
-had `EXPIRED` listed as a valid `dcvStatus` and `DEACTIVATED` as a valid
-`domainStatus` — both wrong. Vendor confirmed the OpenAPI spec at
-`/v3/api-docs/certinext-v2` (generated from source, always matches the
-running service) is canonical: `dcvStatus` is `PENDING`/`VERIFIED`/`REJECTED`
-only, `domainStatus` is `ACTIVE`/`INACTIVE`/`EXPIRED` only. The 400s on
-`dcvStatus=EXPIRED` and `domainStatus=DEACTIVATED` are correct, permanent
-behavior — do not treat them as bugs to watch for a fix. `DcvStatus`/
-`DomainStatus` in `certinext/models/domains.py` were tightened to match
-(also dropped `REVOKED` from `DomainStatus`, which the spec never listed —
-a discrepancy the vendor ticket didn't cover but the spec settles directly).
-Whenever Postman and the OpenAPI spec disagree on this API going forward,
-trust the OpenAPI spec.
+`search` substring matching (#2) and the `dcvStatus`/`domainStatus` enum
+discrepancies (#6) are fixed; `dcvStatus=EXPIRED` and `domainStatus=DEACTIVATED`
+400s are correct, permanent behaviour, and the OpenAPI spec beats Postman.
+History: [references/resolved.md](references/resolved.md).
 
 ## Pagination
 
@@ -208,8 +188,26 @@ credentials, orders). Fixtures are `tests/fixtures/corpus/{prod,sandbox}/v3-*.js
   both.
 - **`reports/certificates` answers 200 with only `{"status":"success"}`,** for
   an Administrator and for a view-only role holding "View All Certificates
-  Report". Why is unresolved (permission or a missing `X-Tenant-Context`;
-  library #35, vendor #191815).
+  Report", with or without `pageNumber`/`recordLimit`. Why is unresolved
+  (permission or a missing `X-Tenant-Context`; library #35, vendor #191815).
+- **`x-correlation-id` is the vendor's trace id for one call**, on every v3
+  response and on v2 error responses (a v2 404 had it, 2026-11-30). Vendor
+  support asks for it. The library exposes it as
+  `CertiNextAPIError.vendor_correlation_id` and logs it per response at DEBUG
+  (ADR 0032); it is not our run `correlation_id`.
+- **Roles (probed 2026-11-30):** `users/roles/{id}/permissions` works for custom
+  roles only; a built-in role id gets 404 "No such custom role". `users/roles/{id}`
+  returns `ID`, `description`, `isActive` (`"0"`/`"1"`) and `mappedUsersCount`,
+  all strings and **no name** (`get_role()`). `users/roles/{id}/users` ("Get
+  mapped users") **never lists users**, only `mappedUsersCount`, even for a
+  role with 4 users: don't wrap it.
+- **`discovery/permissions/available` is a fixed 20-entry tree** (12 roots with
+  `parentPermissionId: ""`, 8 children) that ignores every paging parameter.
+  Its ids are not role `permissionId`s, so it is not "what a role can hold";
+  its purpose is unknown and it is unwrapped. `discovery/permissions/groups`
+  is empty on this tenant.
+- **The `readonly` credential gets 403 on its own `users/profile`**; the
+  Administrator credential reads it.
 - **Access is per credential and can change.** The same credential got 403 on
   these paths on 2026-10-21 and 200 on 2026-11-23, cause unknown. A new
   credential can answer 200 and still see less, so compare `totalResults` with
@@ -239,7 +237,10 @@ credentials, orders). Fixtures are `tests/fixtures/corpus/{prod,sandbox}/v3-*.js
 groups and API credentials, including deleted ones that no list returns.
 `capture_corpus.py` scrubs known names, matches the known audit templates and
 fails the run with `LEAK` lines if a raw value survives. A `LEAK` means a rule
-is missing; fix the sanitizer, don't commit.
+is missing; fix the sanitizer, don't commit. A role `description` can repeat
+a role name, so capture it with `text_keys` (scrubbed like a role name), not
+`label_keys` (which makes the repeated name a leak). An empty id stays `""`;
+before 2026-11-30 it was hashed into a fake `id-7353d334`.
 
 ## Filing a new issue
 
