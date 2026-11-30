@@ -88,7 +88,9 @@ class V3OrderAccessor:
         )
         return [V3Order.model_validate(r) for r in rows]
 
-    def get_list(self, page_size: int = 100, *, exclude_ignored: bool | None = None) -> list[V3Order]:
+    def get_list(
+        self, page_size: int = 100, *, exclude_ignored: bool | None = None, require_complete: bool = False
+    ) -> list[V3Order]:
         """Return every v3 order, fetching all pages.
 
         A full prod walk at 100 per page took about 19 s for 1,694 orders
@@ -105,14 +107,26 @@ class V3OrderAccessor:
             exclude_ignored: When set, sent as ``excludeIgnored=1``/``0``.
                 Verified accepted; on 2026-11-23 it changed nothing because
                 no order was marked ignored. ``None`` (default) omits it.
+            require_complete: Raise instead of returning a partial list when
+                the walk stops early. Default False keeps the lenient walk,
+                which logs ``v3_walk_incomplete`` / ``v3_page_repeated``.
 
         Returns:
             All orders, in server order.
 
         Raises:
             CertiNextAPIError: On a non-2xx API response.
+            CertiNextIncompleteListError: With ``require_complete=True``, when
+                the walk stops before the list is complete.
         """
-        rows = iter_v3_rows(self._client, _PATH, "orders", page_size=page_size, params=self._params(exclude_ignored))
+        rows = iter_v3_rows(
+            self._client,
+            _PATH,
+            "orders",
+            page_size=page_size,
+            params=self._params(exclude_ignored),
+            require_complete=require_complete,
+        )
         return [V3Order.model_validate(r) for r in rows]
 
     def get(self, order_id: str) -> V3OrderDetail:

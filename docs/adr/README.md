@@ -46,5 +46,6 @@ Numbering is sequential and never reused.
 | [0030](0030-v3-accessors-beside-v2-verified-filters-utc-dates.md) | v3 accessors sit beside v2, expose only live-verified filters, and parse dates as UTC | accepted |
 | [0031](0031-library-loggers-honour-structlog-config-else-stdlib.md) | Library loggers use the program's structlog setup, or stdlib logging when there is none; never stdout by default | accepted |
 | [0032](0032-vendor-correlation-id-on-errors-and-debug-log.md) | Record the vendor's `x-correlation-id` on API errors and on every response at DEBUG | accepted |
+| [0033](0033-v3-walks-opt-in-strict-completeness.md) | v3 list walks stay lenient by default; `require_complete=True` raises `CertiNextIncompleteListError` (`short_of_total` / `repeated_page` / `unexpected_envelope`) | accepted |
 
 See also: [docs/wishlist/](../wishlist/) for deferred ideas not yet committed to.
