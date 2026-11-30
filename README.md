@@ -633,6 +633,17 @@ certinext --install-completion   # then open a new terminal
 Completion covers subcommand names, flags, and enum values (e.g.
 `--type dv|ov|ev`).
 
+> **PowerShell: every `certinext` command prints nothing and exits 0.** An
+> interrupted tab completion can leave the completer's environment variables
+> set for the rest of the terminal session, and while they are set every run,
+> even `--version` and `--help`, is treated as a completion request. Clear
+> them, or open a new terminal
+> ([IDEA-016](docs/wishlist/IDEA-016-powershell-completion-env-leak.md)):
+>
+> ```powershell
+> Remove-Item Env:_CERTINEXT_COMPLETE, Env:_TYPER_COMPLETE_ARGS, Env:_TYPER_COMPLETE_WORD_TO_COMPLETE -ErrorAction SilentlyContinue
+> ```
+
 ### certinext setup keyring
 
 `certinext setup keyring` stores CertiNext API credentials in the OS keychain

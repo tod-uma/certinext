@@ -26,8 +26,8 @@ a terminal state. Numbering is sequential and never reused.
 | [IDEA-005](IDEA-005-async-client.md) | Async client variant (httpx.AsyncClient) | Proposed | #11 | 2026-07-02 |
 | [IDEA-006](IDEA-006-response-caching.md) | Optional response caching layer | Proposed | #12 | 2026-07-02 |
 | [IDEA-007](IDEA-007-users-roles-accessor.md) | Users/roles/permissions accessor (`UsersAccessor`) | Proposed | #22 | 2026-07-22 |
-| [IDEA-008](IDEA-008-root-level-cli-option-set.md) | Root-level (shared) CLI option set instead of per-command repetition | Proposed | #23 | 2026-07-22 |
-| [IDEA-009](IDEA-009-syslog-aware-logging.md) | Syslog/journald-aware logging mode (drop redundant timestamp/pid) | Proposed | #24 | 2026-07-23 |
+| [IDEA-008](IDEA-008-root-level-cli-option-set.md) | Root-level (shared) CLI option set instead of per-command repetition | ADR [0009](../adr/0009-root-callback-for-shared-cli-options.md) | #23 | 2026-07-22 |
+| [IDEA-009](IDEA-009-syslog-aware-logging.md) | Syslog/journald-aware logging mode (drop redundant timestamp/pid) | ADR [0010](../adr/0010-log-mode-tri-state-for-syslog-aware-output.md) | #24 | 2026-07-23 |
 | [IDEA-010](IDEA-010-windows-ci-runner.md) | Windows CI runner leg | Proposed | #25 | 2026-08-04 |
 | [IDEA-011](IDEA-011-order-cleanup-cli.md) | `orders cleanup` CLI command for cancelling stale orders | Proposed | #26 | 2026-08-07 |
 | [IDEA-012](IDEA-012-retire-chain-normalization-default.md) | Revisit whether chain normalization should stay on by default | Proposed | #30 | 2026-08-19 |

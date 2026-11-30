@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Created:** 2026-11-16
-- **Updated:** 2026-11-16
+- **Updated:** 2026-11-30
 - **Issue:** #41
 
 ## Context
@@ -75,7 +75,9 @@ installed shell completion are affected.
 
 1. Check typer's current PowerShell completion template and issue tracker.
 2. Reproduce the interruption that leaks the variables.
-3. Pick a candidate above; at least add the README troubleshooting note.
+3. Pick one of the remaining candidates above. The README troubleshooting
+   note was added on 2026-11-30 (1.5.0rc2, "Shell completion"), so this idea
+   now covers only a real fix.
 
 ## References
 
