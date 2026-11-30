@@ -51,11 +51,12 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Annotated, Any, TypeVar
 
-import structlog
 from pydantic import BaseModel, BeforeValidator, ConfigDict, PrivateAttr, model_validator
 from pydantic.functional_validators import ModelWrapValidatorHandler
 
-log = structlog.get_logger()
+from .._log import get_logger
+
+log = get_logger(__name__)
 
 _EnumT = TypeVar("_EnumT", bound=Enum)
 

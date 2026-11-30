@@ -16,8 +16,7 @@
 
 from collections.abc import Iterable
 
-import structlog
-
+from ._log import get_logger
 from ._v3 import V3_BASE, iter_v3_rows, unwrap_v3
 from .client import CertiNextClient, path_segment
 from .exceptions import CertiNextAPIError  # noqa: F401 — referenced in Raises docstrings
@@ -25,7 +24,7 @@ from .models.users import CustomRole, GroupMember, RolePermission, User, UserDet
 
 __all__ = ["CustomRole", "GroupMember", "RolePermission", "User", "UserAccessor", "UserDetail"]
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 _PATH = f"{V3_BASE}/users"
 

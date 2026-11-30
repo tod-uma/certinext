@@ -70,8 +70,8 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import structlog
 
+from ._log import get_logger
 from .client import CertiNextClient, path_segment
 from .exceptions import (  # noqa: F401 — CertiNextAPIError/CertiNextTimeoutError referenced in Raises docstrings
     CertiNextAPIError,
@@ -105,7 +105,7 @@ __all__ = [
 if TYPE_CHECKING:
     from .session import CertiNextSession
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 _WORKFLOW_TERMINAL = frozenset({"issued", "revoked", "cancelled", "rejected", "expired"})
 

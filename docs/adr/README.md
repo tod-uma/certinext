@@ -44,5 +44,7 @@ Numbering is sequential and never reused.
 | [0028](0028-public-api-surface.md) | Root exports and every non-underscore module are stable through 1.x; `_`-prefixed modules and `certinext.cli` are internal | accepted |
 | [0029](0029-der-only-output-failure-is-fatal.md) | A failed DER output exits 1 unless a PEM output carrying the leaf was requested (narrows 0001) | accepted |
 | [0030](0030-v3-accessors-beside-v2-verified-filters-utc-dates.md) | v3 accessors sit beside v2, expose only live-verified filters, and parse dates as UTC | accepted |
+| [0031](0031-library-loggers-honour-structlog-config-else-stdlib.md) | Library loggers use the program's structlog setup, or stdlib logging when there is none; never stdout by default | accepted |
+| [0032](0032-vendor-correlation-id-on-errors-and-debug-log.md) | Record the vendor's `x-correlation-id` on API errors and on every response at DEBUG | accepted |
 
 See also: [docs/wishlist/](../wishlist/) for deferred ideas not yet committed to.

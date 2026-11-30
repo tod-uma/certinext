@@ -17,11 +17,12 @@ import time
 from typing import Optional
 
 import httpx
-import structlog
 
 from certinext.exceptions import TRANSIENT_STATUS_CODES, CertiNextAuthError
 
-log = structlog.get_logger(__name__)
+from ._log import get_logger
+
+log = get_logger(__name__)
 
 #: Timeout for token-endpoint requests. The old ``requests`` implementation
 #: had no timeout at all, so any finite value is stricter; 10 s to connect

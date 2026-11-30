@@ -56,7 +56,9 @@ from certinext._keyring import keyring_available, no_keyring_help
 from certinext.exceptions import CertiNextAPIError
 from certinext.settings import CertiNextSettings
 
-log = structlog.get_logger()
+from ._log import get_logger
+
+log = get_logger(__name__)
 
 
 class CredentialsNotFoundError(RuntimeError):

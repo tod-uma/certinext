@@ -35,11 +35,10 @@ row's id and re-read an overlapping window.
 from collections.abc import Iterator
 from typing import Any, Literal
 
-import structlog
-
+from ._log import get_logger
 from .client import CertiNextClient
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 V3_BASE = "/api/v3/certinext"
 """Path prefix of every v3 CLM endpoint."""

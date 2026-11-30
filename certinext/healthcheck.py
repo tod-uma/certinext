@@ -44,16 +44,17 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import structlog
 from pydantic import ValidationError
 
 from certinext.exceptions import CertiNextAPIError, CertiNextRateLimitError
+
+from ._log import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from rich.table import Table
 from certinext.session import CertiNextSession
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 
 class Outcome:

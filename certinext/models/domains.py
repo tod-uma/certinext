@@ -25,14 +25,14 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-import structlog
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
+from .._log import get_logger
 from ..client import CertiNextClient, path_segment
 from ._base import CertiNextModel, _LenientDatetime, _LenientDatetimeUTC
 from .dcv_attempts import DcvAttempt, DcvAttemptSummary
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 _BASE = "/api/certinext/v2/domains"
 

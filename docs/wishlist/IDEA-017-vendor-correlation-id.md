@@ -1,8 +1,8 @@
 # IDEA-017: Show the vendor's `x-correlation-id` in API errors and logs
 
-- **Status:** Proposed
+- **Status:** ADR [0032](../adr/0032-vendor-correlation-id-on-errors-and-debug-log.md) (implemented in 1.5.0rc2)
 - **Created:** 2026-11-25
-- **Updated:** 2026-11-25
+- **Updated:** 2026-11-30
 - **Coordinating issue:** #45
 
 ## Context

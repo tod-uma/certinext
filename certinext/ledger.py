@@ -20,8 +20,7 @@ Spring-style page/size pagination as the Orders Report.
 
 from typing import Any
 
-import structlog
-
+from ._log import get_logger
 from .client import CertiNextClient
 from .exceptions import CertiNextAPIError  # noqa: F401 — referenced in Raises docstrings
 from .models.ledger import LedgerRecord
@@ -30,7 +29,7 @@ __all__ = ["LedgerAccessor", "LedgerRecord"]
 
 _BASE = "/api/certinext/v2/reports/ledger"
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 
 class LedgerAccessor:

@@ -2715,6 +2715,26 @@ order.reissue("rekey", csr=new_csr_pem)     # reissue with a new key
 > re-run validation comes back `pending-approval` or
 > `pending-organization-verification` rather than issued.
 
+### Logging in your own program
+
+The library logs with structlog but never writes to **stdout**, so it is safe
+inside a program whose stdout is a data or protocol stream (a Splunk modular
+input, a stdio MCP server, piped JSON)
+([ADR 0031](docs/adr/0031-library-loggers-honour-structlog-config-else-stdlib.md)):
+
+- **If your program configures structlog**, library events go wherever that
+  configuration sends them, at every level.
+- **If it does not**, they go through stdlib `logging` under the module's
+  name (`certinext.client`, `certinext.auth`, ...). With stdlib logging also
+  unconfigured, Python prints WARNING and above to stderr and drops the
+  rest; call `logging.basicConfig(level=logging.DEBUG)` (or attach your own
+  handler) to see more.
+
+At DEBUG, every API response logs `CertiNext API response` with its method,
+path, status and `vendor_correlation_id`, so a call can be traced by
+CertiNext support even when it succeeded. The CLI writes these to the
+`--debug-log-path` file.
+
 ### Error handling
 
 All API errors raise `CertiNextAPIError` (or a typed subclass), which carries
@@ -2722,6 +2742,14 @@ All API errors raise `CertiNextAPIError` (or a typed subclass), which carries
 cover the statuses worth branching on: `CertiNextNotFoundError` (404),
 `CertiNextConflictError` (409, with `.existing_domain_id`), and
 `CertiNextRateLimitError` (429, with `.retry_after`).
+
+`.vendor_correlation_id` is the vendor's `x-correlation-id` response header,
+or `None` when the response had none. CertiNext support uses it to find the
+call in their logs, so `str(exc)` ends with `[x-correlation-id: …]` whenever
+it is present: quote it in a vendor ticket. When the body has no recognised
+message field (a proxy's HTML error page, say), `str(exc)` quotes at most 500
+characters of it; `.body` always holds the whole value
+([ADR 0032](docs/adr/0032-vendor-correlation-id-on-errors-and-debug-log.md)).
 
 Since 1.0, `CertiNextAPIError` subclasses plain `Exception` — deliberately
 *not* the HTTP library's error type — so API errors and transport failures

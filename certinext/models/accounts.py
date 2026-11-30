@@ -24,14 +24,14 @@ property.
 from typing import Any, cast
 
 import httpx
-import structlog
 from pydantic import ConfigDict, Field, PrivateAttr, field_validator
 
+from .._log import get_logger
 from ..client import CertiNextClient
 from ..exceptions import CertiNextAPIError
 from ._base import CertiNextModel, _LenientDatetime
 
-log = structlog.get_logger()
+log = get_logger(__name__)
 
 # Org CA-validation timestamps arrive as "YYYY-MM-DD HH:MM:SS" with no offset
 # (sandbox 2026-11-09) and the vendor has not said which zone they are in, so
