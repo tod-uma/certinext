@@ -246,9 +246,8 @@ def iter_v3_rows(
     seen = 0
     previous: list[dict[str, Any]] | None = None
     # The newest total any page reported. The completeness checks use it, so
-    # a final page that drops totalResults (or arrives as an unexpected
-    # envelope, which unwraps to no rows and no total) cannot hide a short
-    # walk. The stop rule below still uses each page's own total.
+    # a final page that drops totalResults cannot hide a short walk. The stop
+    # rule below still uses each page's own total.
     known_total: int | None = None
     while True:
         rows, total, unexpected = _get_v3_page_checked(
