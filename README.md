@@ -2553,10 +2553,12 @@ print(detail.certificate.serial_number, detail.issuer_ca.subordinate_ca)
 > `require_complete=True` to the v3 `get_list` (and `users.list_roles`).
 > A walk that stops early then raises `CertiNextIncompleteListError` instead
 > of returning a partial list. Its `reason` is `"short_of_total"` when an empty
-> page ended the walk below `totalResults` (possibly just a stale total) and
-> `"repeated_page"` when the server repeated a page before the total, or with
-> no total at all. Default walks are unchanged. Strict mode can't see rows
-> inserted or removed mid-walk, so keep the overlapping window.
+> page ended the walk below `totalResults` (possibly just a stale total),
+> `"repeated_page"` when the server repeated a page before the total or with
+> no total at all, and `"unexpected_envelope"` when a response in an
+> unexpected shape ended the walk before the total (a changed envelope is not
+> an empty list). Default walks return the same rows as before. Strict mode
+> can't see rows inserted or removed mid-walk, so keep the overlapping window.
 >
 > ```python
 > from certinext import CertiNextIncompleteListError

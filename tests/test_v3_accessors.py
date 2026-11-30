@@ -418,15 +418,48 @@ class TestRequireComplete:
         assert (exc.value.reason, exc.value.total) == ("repeated_page", None)
         assert "no total reported" in str(exc.value)
 
-    @pytest.mark.parametrize(
-        "last", [_page("x", range(0), None), {"unexpected": []}], ids=["total-dropped", "unexpected-envelope"]
-    )
-    def test_total_from_an_earlier_page_still_counts(self, last: Any) -> None:
-        """A final page with no total (or a changed envelope) cannot hide a walk short of an earlier total."""
-        client = _client(_page("x", range(0, 2), 9), last)
+    def test_total_from_an_earlier_page_still_counts(self) -> None:
+        """A final page that drops the total cannot hide a walk short of an earlier total."""
+        client = _client(_page("x", range(0, 2), 9), _page("x", range(0), None))
         with pytest.raises(CertiNextIncompleteListError) as exc:
             list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
         assert (exc.value.reason, exc.value.rows_seen, exc.value.total) == ("short_of_total", 2, 9)
+
+    @pytest.mark.parametrize(
+        ("pages", "seen", "total"),
+        [
+            ([None], 0, None),
+            ([{"unexpected": []}], 0, None),
+            ([{"x": "oops", "totalResults": 5}], 0, 5),
+            ([_page("x", range(0, 2), None), {"unexpected": []}], 2, None),
+            ([_page("x", range(0, 2), 9), {"unexpected": []}], 2, 9),
+        ],
+        ids=[
+            "first-page-null",
+            "first-page-missing-key",
+            "first-page-key-not-list",
+            "after-no-total",
+            "short-of-total",
+        ],
+    )
+    def test_unexpected_envelope_raises(self, pages: list[Any], seen: int, total: int | None) -> None:
+        """A changed envelope before the total is reached is not proof the list ended (R6 finding 1)."""
+        client = _client(*pages)
+        with pytest.raises(CertiNextIncompleteListError) as exc:
+            list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
+        assert (exc.value.reason, exc.value.rows_seen, exc.value.total) == ("unexpected_envelope", seen, total)
+
+    def test_unexpected_envelope_after_total_is_a_clean_end(self) -> None:
+        """Once the total is reached, a changed envelope ends the walk like an empty page."""
+        client = _client(_page("x", range(0, 2), 2), {"unexpected": []})
+        assert len(list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))) == 2
+
+    def test_unexpected_envelope_stays_lenient_by_default(self) -> None:
+        """Without the flag, a changed first envelope still yields no rows and only logs."""
+        client = _client({"unexpected": []})
+        with capture_logs() as logs:
+            assert list(iter_v3_rows(client, "/p", "x", page_size=2)) == []
+        assert _events(logs) == [("v3_envelope_unexpected", "warning")]
 
     def test_total_dropped_mid_walk_still_warns_by_default(self) -> None:
         """The lenient walk returns the same rows as before but now logs the truncation it used to miss."""
@@ -449,8 +482,9 @@ class TestRequireComplete:
             [_page("x", range(0, 2), None), _page("x", range(2, 3), None)],
             [_page("x", range(0, 2), 0), _page("x", range(2, 3), 0)],
             [_page("x", range(0), 0)],
+            [[]],
         ],
-        ids=["exact-multiple", "short-last-page", "no-total", "stale-low-total", "empty"],
+        ids=["exact-multiple", "short-last-page", "no-total", "stale-low-total", "empty", "empty-bare-list"],
     )
     def test_complete_walks_do_not_raise(self, pages: list[dict[str, Any]]) -> None:
         """Every walk the lenient pager treats as complete also passes strict mode."""

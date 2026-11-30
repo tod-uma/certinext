@@ -44,13 +44,20 @@ carries `path`, `reason`, `rows_seen`, `total` and `pages`.
   reached, or when it sent no total. This is detected from the rows, not the
   total. A repeated page before the total reports `repeated_page`, not
   `short_of_total`.
-- A repeated page after the total is reached remains a normal end and does
-  not raise.
+- `reason="unexpected_envelope"`: a 200 in an unexpected shape (what
+  `unwrap_v3` logs as `v3_envelope_unexpected`) ended the walk before the
+  total was reached, or when no total had been sent. Without this, a changed
+  envelope on the first page passed as a complete empty list. It wins over
+  `short_of_total`, as `repeated_page` does. Added after external review R6.
+- A repeated page or an unexpected envelope after the total is reached
+  remains a normal end and does not raise.
 - "The total" is the newest `totalResults` any page of the walk reported, so
-  a final page that drops it, or arrives as an unexpected envelope, cannot
-  hide a short walk. The page-by-page stop rule is unchanged.
-- The default (`False`) keeps the old behaviour exactly, logs included.
-  Strict mode logs the same events and then raises.
+  a final page that drops it cannot hide a short walk. The page-by-page stop
+  rule is unchanged.
+- The default (`False`) returns exactly the rows it returned before. Its logs
+  gained one case: `v3_walk_incomplete` now also fires when an earlier page's
+  total is not reached and the last page dropped the total. Strict mode
+  raises where the default logs.
 
 The keyword is on `AuditAccessor.get_list`, `V3OrderAccessor.get_list`,
 `UserAccessor.get_list`, `UserAccessor.list_roles` and
@@ -72,7 +79,7 @@ page and is out of scope.
 
 ### Confirmation
 
-`tests/test_v3_accessors.py::TestRequireComplete` covers both reasons, the
+`tests/test_v3_accessors.py::TestRequireComplete` covers every reason, the
 clean-end cases, the unchanged default, and the pass-through on each accessor.
 
 ## Pros and cons of the options
@@ -82,7 +89,7 @@ clean-end cases, the unchanged default, and the pass-through on each accessor.
 - Good, because existing return types and call sites are unchanged.
 - Good, because it fits the consumer's plan: refuse to advance the checkpoint
   on the error, as on any API error.
-- Bad, because telling the two reasons apart needs an attribute check, not
+- Bad, because telling the reasons apart needs an attribute check, not
   an `except` clause.
 
 ### Keyword plus two subclasses

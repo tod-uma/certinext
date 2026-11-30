@@ -82,16 +82,35 @@ def unwrap_v3(body: Any, list_key: str) -> tuple[list[dict[str, Any]], int | Non
         ``totalResults`` as an int, or ``None`` for a bare list or a missing
         or non-numeric total.
     """
+    rows, total, _ = _unwrap_v3_checked(body, list_key)
+    return rows, total
+
+
+def _unwrap_v3_checked(body: Any, list_key: str) -> tuple[list[dict[str, Any]], int | None, bool]:
+    """Unwrap a v3 body as :func:`unwrap_v3` does, also reporting an unexpected shape.
+
+    The strict walk needs to tell a legitimately empty list from a changed
+    envelope; both unwrap to no rows.
+
+    Args:
+        body: The decoded JSON body (an envelope dict or a bare list).
+        list_key: The envelope key holding the rows.
+
+    Returns:
+        ``(rows, total, unexpected)``; ``unexpected`` is True when the body
+        was not a list or a dict holding a list under ``list_key`` (the case
+        that logs ``v3_envelope_unexpected``).
+    """
     if isinstance(body, list):
-        return [r for r in body if isinstance(r, dict)], None
+        return [r for r in body if isinstance(r, dict)], None, False
     if not isinstance(body, dict):
         log.warning("v3_envelope_unexpected", list_key=list_key, body_type=type(body).__name__)
-        return [], None
+        return [], None, True
     rows = body.get(list_key)
     if not isinstance(rows, list):
         log.warning("v3_envelope_unexpected", list_key=list_key, keys=sorted(body))
-        rows = []
-    return [r for r in rows if isinstance(r, dict)], _as_int(body.get("totalResults"))
+        return [], _as_int(body.get("totalResults")), True
+    return [r for r in rows if isinstance(r, dict)], _as_int(body.get("totalResults")), False
 
 
 def get_v3_page(
@@ -121,8 +140,41 @@ def get_v3_page(
     Raises:
         CertiNextAPIError: On a non-2xx API response.
     """
+    rows, total, _ = _get_v3_page_checked(
+        client, path, list_key, page=page, page_size=page_size, size_param=size_param, params=params
+    )
+    return rows, total
+
+
+def _get_v3_page_checked(
+    client: CertiNextClient,
+    path: str,
+    list_key: str,
+    *,
+    page: int,
+    page_size: int,
+    size_param: SizeParam,
+    params: dict[str, Any] | None,
+) -> tuple[list[dict[str, Any]], int | None, bool]:
+    """Fetch one page as :func:`get_v3_page` does, also reporting an unexpected envelope.
+
+    Args:
+        client: The HTTP client.
+        path: Full API path (``V3_BASE`` + endpoint).
+        list_key: The envelope key holding the rows.
+        page: 1-based page number.
+        page_size: Rows per page.
+        size_param: The page-size parameter name this path takes.
+        params: Extra query parameters (filters).
+
+    Returns:
+        ``(rows, total, unexpected)`` as :func:`_unwrap_v3_checked` returns them.
+
+    Raises:
+        CertiNextAPIError: On a non-2xx API response.
+    """
     query = {**(params or {}), "pageNumber": page, size_param: page_size}
-    return unwrap_v3(client.get(path, params=query), list_key)
+    return _unwrap_v3_checked(client.get(path, params=query), list_key)
 
 
 def iter_v3_rows(
@@ -160,9 +212,11 @@ def iter_v3_rows(
 
     With ``require_complete=True`` the walk raises
     :class:`~certinext.exceptions.CertiNextIncompleteListError` where it
-    would otherwise log and stop early: ``short_of_total`` when an empty page
-    ends it below a known total, ``repeated_page`` when a repeated page comes
-    before the total is reached or with no total at all. The error is raised
+    would otherwise log and stop early: ``unexpected_envelope`` when a page
+    in an unexpected shape ends it before the total is reached or with no
+    total at all, ``short_of_total`` when an empty page ends it below a known
+    total, ``repeated_page`` when a repeated page comes before the total is
+    reached or with no total at all. The error is raised
     after the rows already fetched have been yielded, so a caller must not act
     on any of them until the walk finishes; the ``get_list`` methods
     materialize the list first, which does this for them. Strict mode cannot
@@ -197,12 +251,17 @@ def iter_v3_rows(
     # walk. The stop rule below still uses each page's own total.
     known_total: int | None = None
     while True:
-        rows, total = get_v3_page(
+        rows, total, unexpected = _get_v3_page_checked(
             client, path, list_key, page=page, page_size=page_size, size_param=size_param, params=params
         )
         if total is not None:
             known_total = total
         if not rows:
+            # A changed envelope is not proof the list ended, unless the
+            # total was already reached (the same rule as a repeated page).
+            reached = known_total is not None and seen >= known_total
+            if unexpected and require_complete and not reached:
+                raise CertiNextIncompleteListError(path, "unexpected_envelope", seen, known_total, page)
             break
         if rows == previous:
             # Past the end once the total is reached; a server fault before it.

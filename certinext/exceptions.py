@@ -399,7 +399,7 @@ class CertiNextSecretFileError(ValueError):
         super().__init__(f"Client secret file {path!r}: {problem}")
 
 
-IncompleteReason = Literal["short_of_total", "repeated_page"]
+IncompleteReason = Literal["short_of_total", "repeated_page", "unexpected_envelope"]
 """Why a strict v3 list walk was judged incomplete; see :class:`CertiNextIncompleteListError`."""
 
 
@@ -411,7 +411,7 @@ class CertiNextIncompleteListError(RuntimeError):
     checkpoint never treats a partial list as the whole list. The rows already
     fetched are discarded.
 
-    ``reason`` keeps two different signals apart:
+    ``reason`` keeps three different signals apart:
 
     - ``"short_of_total"``: an empty page ended the walk with fewer rows than
       the server's ``totalResults``. The total is advisory, so this can be a
@@ -419,13 +419,17 @@ class CertiNextIncompleteListError(RuntimeError):
     - ``"repeated_page"``: the server returned the previous page again before
       the total was reached, or when it sent no total at all. This is
       detected from the rows themselves, independent of the total.
+    - ``"unexpected_envelope"``: a 200 response in an unexpected shape (not a
+      list, or a dict without the list key) ended the walk before the total
+      was reached, or when no total had been sent. A changed envelope is not
+      proof the list is empty.
 
-    A repeated page after the total has been reached is a normal end and does
-    not raise.
+    A repeated page or an unexpected envelope after the total has been
+    reached is a normal end and does not raise.
 
     Attributes:
         path: The API path that was being walked.
-        reason: ``"short_of_total"`` or ``"repeated_page"``.
+        reason: ``"short_of_total"``, ``"repeated_page"`` or ``"unexpected_envelope"``.
         rows_seen: Rows received before the walk stopped.
         total: The server's ``totalResults``, or None when it sent none.
         pages: The page number the walk stopped on.
@@ -435,7 +439,7 @@ class CertiNextIncompleteListError(RuntimeError):
         """
         Args:
             path: The API path that was being walked.
-            reason: ``"short_of_total"`` or ``"repeated_page"``.
+            reason: ``"short_of_total"``, ``"repeated_page"`` or ``"unexpected_envelope"``.
             rows_seen: Rows received before the walk stopped.
             total: The server's ``totalResults``, or None.
             pages: The page number the walk stopped on.
