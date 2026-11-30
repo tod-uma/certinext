@@ -238,8 +238,12 @@ groups and API credentials, including deleted ones that no list returns.
 `capture_corpus.py` scrubs known names, matches the known audit templates and
 fails the run with `LEAK` lines if a raw value survives. A `LEAK` means a rule
 is missing; fix the sanitizer, don't commit. A role `description` can repeat
-a role name, so capture it with `text_keys` (scrubbed like a role name), not
-`label_keys` (which makes the repeated name a leak). An empty id stays `""`;
+a role name, so capture it with `role_keys`, not `label_keys` (which makes
+the repeated name a leak). Role text fails closed: it stays readable only if
+every word is in `_ROLE_WORDS`, else it becomes `Role-<hex>`, because a
+person named in a role may never appear under a person key. If a capture
+pseudonymizes a plainly functional role, add the word to `_ROLE_WORDS`.
+An empty id stays `""`;
 before 2026-11-30 it was hashed into a fake `id-7353d334`.
 
 ## Filing a new issue
