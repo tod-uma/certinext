@@ -191,19 +191,26 @@ def iter_v3_rows(
     page = 1
     seen = 0
     previous: list[dict[str, Any]] | None = None
+    # The newest total any page reported. The completeness checks use it, so
+    # a final page that drops totalResults (or arrives as an unexpected
+    # envelope, which unwraps to no rows and no total) cannot hide a short
+    # walk. The stop rule below still uses each page's own total.
+    known_total: int | None = None
     while True:
         rows, total = get_v3_page(
             client, path, list_key, page=page, page_size=page_size, size_param=size_param, params=params
         )
+        if total is not None:
+            known_total = total
         if not rows:
             break
         if rows == previous:
             # Past the end once the total is reached; a server fault before it.
-            reached = total is not None and seen >= total
+            reached = known_total is not None and seen >= known_total
             emit = log.debug if reached else log.warning
-            emit("v3_page_repeated", path=path, page=page, rows_seen=seen, total=total)
+            emit("v3_page_repeated", path=path, page=page, rows_seen=seen, total=known_total)
             if require_complete and not reached:
-                raise CertiNextIncompleteListError(path, "repeated_page", seen, total, page)
+                raise CertiNextIncompleteListError(path, "repeated_page", seen, known_total, page)
             break
         yield from rows
         seen += len(rows)
@@ -211,7 +218,7 @@ def iter_v3_rows(
             break
         previous = rows
         page += 1
-    if total is not None and seen < total:
-        log.warning("v3_walk_incomplete", path=path, pages=page, rows_seen=seen, total=total)
+    if known_total is not None and seen < known_total:
+        log.warning("v3_walk_incomplete", path=path, pages=page, rows_seen=seen, total=known_total)
         if require_complete:
-            raise CertiNextIncompleteListError(path, "short_of_total", seen, total, page)
+            raise CertiNextIncompleteListError(path, "short_of_total", seen, known_total, page)

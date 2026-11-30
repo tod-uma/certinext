@@ -418,6 +418,23 @@ class TestRequireComplete:
         assert (exc.value.reason, exc.value.total) == ("repeated_page", None)
         assert "no total reported" in str(exc.value)
 
+    @pytest.mark.parametrize(
+        "last", [_page("x", range(0), None), {"unexpected": []}], ids=["total-dropped", "unexpected-envelope"]
+    )
+    def test_total_from_an_earlier_page_still_counts(self, last: Any) -> None:
+        """A final page with no total (or a changed envelope) cannot hide a walk short of an earlier total."""
+        client = _client(_page("x", range(0, 2), 9), last)
+        with pytest.raises(CertiNextIncompleteListError) as exc:
+            list(iter_v3_rows(client, "/p", "x", page_size=2, require_complete=True))
+        assert (exc.value.reason, exc.value.rows_seen, exc.value.total) == ("short_of_total", 2, 9)
+
+    def test_total_dropped_mid_walk_still_warns_by_default(self) -> None:
+        """The lenient walk returns the same rows as before but now logs the truncation it used to miss."""
+        client = _client(_page("x", range(0, 2), 9), _page("x", range(0), None))
+        with capture_logs() as logs:
+            assert len(list(iter_v3_rows(client, "/p", "x", page_size=2))) == 2
+        assert _events(logs) == [("v3_walk_incomplete", "warning")]
+
     def test_repeat_after_total_is_still_a_clean_end(self) -> None:
         """A repeat after the total is reached is a normal end, strict or not."""
         last = _page("x", range(2, 4), 4)

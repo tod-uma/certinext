@@ -46,6 +46,9 @@ carries `path`, `reason`, `rows_seen`, `total` and `pages`.
   `short_of_total`.
 - A repeated page after the total is reached remains a normal end and does
   not raise.
+- "The total" is the newest `totalResults` any page of the walk reported, so
+  a final page that drops it, or arrives as an unexpected envelope, cannot
+  hide a short walk. The page-by-page stop rule is unchanged.
 - The default (`False`) keeps the old behaviour exactly, logs included.
   Strict mode logs the same events and then raises.
 
