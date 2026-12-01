@@ -1791,13 +1791,16 @@ Both settings apply to every request, the OAuth token request included.
   environment's proxy settings (`HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`).
   Leave it `None` to keep using the environment.
 - **`verify=`** sets which CAs to trust: an `ssl.SSLContext` or the path to
-  a PEM CA bundle. A path that doesn't exist raises `FileNotFoundError`
-  naming the file.
+  a PEM CA bundle. A path that doesn't exist raises `FileNotFoundError`,
+  and a directory raises `IsADirectoryError`, naming the path.
 - With **`verify=None`** (the default), `SSL_CERT_FILE` (or else
   `SSL_CERT_DIR`) is honoured when it names a file (directory) that exists,
-  for example a TLS-inspecting proxy's CA. When it names something missing,
-  certinext logs one WARNING with the path and uses the bundled `certifi`
-  store instead. Splunk 10.2 exports `SSL_CERT_FILE=$SPLUNK_HOME/openssl/cert.pem`
+  for example a TLS-inspecting proxy's CA. It is read once, when the
+  session is built. When it names something missing, certinext logs one
+  WARNING with the path and uses the bundled `certifi` store instead. When
+  it names the wrong kind of thing (a directory in `SSL_CERT_FILE`, a file
+  in `SSL_CERT_DIR`), building the session raises `IsADirectoryError` or
+  `NotADirectoryError` naming the variable and path. Splunk 10.2 exports `SSL_CERT_FILE=$SPLUNK_HOME/openssl/cert.pem`
   without shipping that file; before 1.5.0rc4 this made `certinext.session()`
   fail with a bare `FileNotFoundError`.
 

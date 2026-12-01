@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tests for proxy=/verify= and the missing SSL_CERT_FILE fallback (#49, ADR 0034)."""
+"""Tests for proxy=/verify= and the SSL_CERT_FILE/SSL_CERT_DIR handling (#49, ADR 0034)."""
 
 import ssl
 from collections.abc import Mapping, Sequence
@@ -108,7 +108,7 @@ class TestMissingCertEnv:
         """Splunk 10.2's case: the session builds, warns once, and trusts certifi."""
         missing = tmp_path / "openssl" / "cert.pem"
         monkeypatch.setenv("SSL_CERT_FILE", str(missing))
-        with capture_logs() as logs:
+        with capture_logs() as logs, patch("certinext.client.httpx.Client") as client_cls:
             sess = certinext.session(client_id="a", client_secret="b")
         warnings = _tls_warnings(logs)
         assert len(warnings) == 1
@@ -116,6 +116,7 @@ class TestMissingCertEnv:
         assert warnings[0]["path"] == str(missing)
         verify = _client(sess)._auth._verify
         assert isinstance(verify, ssl.SSLContext)
+        assert client_cls.call_args.kwargs["verify"] is verify
         certifi_count = ssl.create_default_context(cafile=certifi.where()).cert_store_stats()["x509_ca"]
         assert verify.cert_store_stats()["x509_ca"] == certifi_count
 
@@ -149,31 +150,70 @@ class TestMissingCertEnv:
 
 
 class TestExistingCertEnv:
-    """An SSL_CERT_FILE/SSL_CERT_DIR that exists is still honoured."""
+    """An SSL_CERT_FILE/SSL_CERT_DIR that exists is honoured, loaded once."""
 
     def test_existing_cert_file_is_used(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        """httpx loads the file: one with no certificates makes building the session fail."""
+        """The file really is loaded: one with no certificates makes building the session fail."""
         bundle = tmp_path / "empty.pem"
         bundle.write_text("")
         monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
-        with capture_logs() as logs:
-            assert resolve_verify(None) is True
-            with pytest.raises(ssl.SSLError):
-                certinext.session(client_id="a", client_secret="b")
+        with capture_logs() as logs, pytest.raises(ssl.SSLError):
+            certinext.session(client_id="a", client_secret="b")
         assert _tls_warnings(logs) == []
 
     def test_existing_cert_file_with_cas_builds(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A real bundle in SSL_CERT_FILE (e.g. a TLS-inspecting proxy's CA) builds without a warning."""
+        """A real bundle (e.g. a TLS-inspecting proxy's CA) builds one shared context, no warning."""
         monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
-        with capture_logs() as logs:
+        with capture_logs() as logs, patch("certinext.client.httpx.Client") as client_cls:
             sess = certinext.session(client_id="a", client_secret="b")
-        assert _client(sess)._auth._verify is True
+        verify = _client(sess)._auth._verify
+        assert isinstance(verify, ssl.SSLContext)
+        assert client_cls.call_args.kwargs["verify"] is verify
         assert _tls_warnings(logs) == []
 
-    def test_existing_cert_dir_is_left_to_httpx(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        """An existing SSL_CERT_DIR resolves to True, so httpx keeps reading it."""
+    def test_existing_cert_dir_is_loaded(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """An existing SSL_CERT_DIR becomes a capath context, with no warning."""
         monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
-        assert resolve_verify(None) is True
+        with capture_logs() as logs:
+            assert isinstance(resolve_verify(None), ssl.SSLContext)
+        assert _tls_warnings(logs) == []
+
+    def test_env_change_after_build_does_not_reach_token_request(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """The token request keeps the context resolved at build time, whatever the env says later."""
+        monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+        client = CertiNextClient("https://us-api.certinext.io", "https://us-api.certinext.io/oauth/token", "a", "b")
+        built = client._auth._verify
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "gone.pem"))
+        with capture_logs() as logs, patch("certinext.auth.httpx.post", return_value=_token_response()) as post:
+            client._auth.get_token()
+        assert post.call_args.kwargs["verify"] is built
+        assert _tls_warnings(logs) == []
+
+
+class TestWrongTypeCertEnv:
+    """An SSL_CERT_FILE/SSL_CERT_DIR naming an existing path of the wrong type raises."""
+
+    def test_cert_file_naming_a_directory_raises(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """Before rc4 this failed opaquely at build; it must never fall back to certifi silently."""
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path))
+        with capture_logs() as logs, pytest.raises(IsADirectoryError) as excinfo:
+            certinext.session(client_id="a", client_secret="b")
+        assert excinfo.value.filename == str(tmp_path)
+        assert "SSL_CERT_FILE" in str(excinfo.value)
+        assert _tls_warnings(logs) == []
+
+    def test_cert_dir_naming_a_file_raises(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """Before rc4 every request failed CERTIFICATE_VERIFY_FAILED; now the build fails, naming it."""
+        bundle = tmp_path / "ca.pem"
+        bundle.write_text("")
+        monkeypatch.setenv("SSL_CERT_DIR", str(bundle))
+        with capture_logs() as logs, pytest.raises(NotADirectoryError) as excinfo:
+            resolve_verify(None)
+        assert excinfo.value.filename == str(bundle)
+        assert "SSL_CERT_DIR" in str(excinfo.value)
+        assert _tls_warnings(logs) == []
 
 
 class TestExplicitVerify:
@@ -203,6 +243,12 @@ class TestExplicitVerify:
         with pytest.raises(FileNotFoundError) as excinfo:
             certinext.session(client_id="a", client_secret="b", verify=str(missing))
         assert excinfo.value.filename == str(missing)
+
+    def test_directory_path_says_directory(self, tmp_path: Path) -> None:
+        """A directory exists, so 'does not exist' would mislead; it raises IsADirectoryError."""
+        with pytest.raises(IsADirectoryError) as excinfo:
+            certinext.session(client_id="a", client_secret="b", verify=tmp_path)
+        assert excinfo.value.filename == str(tmp_path)
 
 
 class TestProxy:

@@ -219,6 +219,10 @@ class CertiNextClient:
         Raises:
             FileNotFoundError: If *verify* is a CA bundle path that does
                 not exist.
+            IsADirectoryError: If *verify* or ``SSL_CERT_FILE`` names a
+                directory.
+            NotADirectoryError: If ``SSL_CERT_DIR`` names something that is
+                not a directory.
         """
         self.base_url = base_url.rstrip("/")
         # Resolved once, so a missing SSL_CERT_FILE warns once per client and

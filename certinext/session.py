@@ -99,6 +99,10 @@ class CertiNextSession:
         Raises:
             FileNotFoundError: If *verify* is a CA bundle path that does
                 not exist.
+            IsADirectoryError: If *verify* or ``SSL_CERT_FILE`` names a
+                directory.
+            NotADirectoryError: If ``SSL_CERT_DIR`` names something that is
+                not a directory.
         """
         from . import BASE_URL, SANDBOX_BASE_URL, SANDBOX_TOKEN_URL, TOKEN_URL
         self.sandbox = sandbox

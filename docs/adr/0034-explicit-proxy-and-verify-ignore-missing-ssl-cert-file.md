@@ -46,14 +46,26 @@ keyword-only arguments, and `OAuth2ClientCredentials` takes the same two:
   given to the API client and the token request. In order of precedence:
   1. An explicit value wins. A path becomes an `SSLContext` here, because
      httpx 0.28 deprecates `verify=<str>`. A path that doesn't exist
-     raises `FileNotFoundError` with `filename` set.
+     raises `FileNotFoundError`, and a directory raises
+     `IsADirectoryError`, both with `filename` set.
   2. `SSL_CERT_FILE` (else `SSL_CERT_DIR`, httpx's own order) naming an
-     existing file (directory) resolves to `True`, so httpx keeps honouring
-     it. A TLS-inspecting proxy's CA is a legitimate use.
+     existing file (directory) is loaded into an `SSLContext` right then
+     (`cafile=` / `capath=`, as httpx does). A TLS-inspecting proxy's CA is
+     a legitimate use. Loading it once, rather than handing httpx `True`,
+     means a later token request (a fresh `httpx.post()`) can't pick up a
+     changed environment and trust a different store from the API client.
   3. Such a variable naming a missing path logs one WARNING
      (`SSL_CERT_FILE names a missing file; using the certifi CA bundle`,
      fields `variable` and `path`), and the bundled `certifi` store is used.
-  4. Neither variable set (an empty value counts as unset, as in httpx):
+  4. Such a variable naming an existing path of the wrong type (a directory
+     in `SSL_CERT_FILE`, a file in `SSL_CERT_DIR`) raises
+     `IsADirectoryError` / `NotADirectoryError` naming the variable and
+     path. Somebody set that on purpose and got it wrong; falling back to
+     `certifi` would quietly drop the trust they meant to configure. Before
+     this change httpx failed too, only less legibly: a bare
+     `PermissionError` at build for the first, `CERTIFICATE_VERIFY_FAILED`
+     on every request for the second.
+  5. Neither variable set (an empty value counts as unset, as in httpx):
      `True`, which gives httpx's default `certifi` store.
 
 `certifi` becomes a declared dependency, since the library now imports it.
@@ -69,8 +81,16 @@ the easiest way to misconfigure the client.
   API requests use.
 - Good, because the warning names the variable and the path. The original
   failure named neither.
-- Good, because existing callers see no change unless their environment
-  names a missing CA path, and in that case they previously crashed.
+- Good, because existing callers see no change in which CAs they trust
+  unless their environment names a missing CA path, and in that case they
+  previously crashed. A wrong-type path still fails, now at build with a
+  message naming it.
+- Good, because the API client and every token request share one trust
+  store for the client's lifetime.
+- Bad, because an `SSL_CERT_FILE` / `SSL_CERT_DIR` whose contents change
+  on disk is not re-read until a new client is built. httpx re-read it per
+  client, and the token request built a client per fetch, so a rotated CA
+  bundle used to reach token fetches (only) without a restart.
 - Bad, because a deployment that deliberately pointed `SSL_CERT_FILE` at a
   path that doesn't exist *yet* now connects with `certifi` trust instead
   of failing. That's a narrow case, and the WARNING records it.
@@ -81,10 +101,13 @@ the easiest way to misconfigure the client.
 ### Confirmation
 
 `tests/test_tls.py`: a missing `SSL_CERT_FILE` warns once and both requests
-use a `certifi` context; an existing one is honoured (an empty bundle fails
-the build, so the file really was loaded); an explicit `verify=` wins; a
-missing `SSL_CERT_DIR` falls back; `proxy=` reaches the API transport and
-the token request; with no `proxy=`, `HTTPS_PROXY` still applies.
+use the same `certifi` context; an existing one is honoured (an empty
+bundle fails the build, so the file really was loaded) and the same
+context reaches both, even after the environment changes; a wrong-type
+path in either variable, or a directory as `verify=`, raises naming it; an
+explicit `verify=` wins; a missing `SSL_CERT_DIR` falls back; `proxy=`
+reaches the API transport and the token request; with no `proxy=`,
+`HTTPS_PROXY` still applies.
 
 ## Pros and cons of the options
 
