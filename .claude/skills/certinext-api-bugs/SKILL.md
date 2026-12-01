@@ -1,6 +1,6 @@
 ---
 name: certinext-api-bugs
-description: Known CertiNext vendor API bugs and quirks in certificate ordering (SSL.com, X-Product-Code, EMS-1162) and in domain listing and filtering. Use when editing certinext/ssl_certificates.py, certinext/domains.py, certinext/cli/issue_cert.py, dcv_update.py, or README.md sections about ordering certificates or listing domains, or when an order fails with EMS-1162 Invalid Product Code. Also when creating SSL.com domain records or debugging dns-persist DCV (a 400 on create, a verify that 422s with MPIC failed, or `policy=wildcard`). Also for the v3 CLM paths (`/api/v3/certinext/` orders, audit-logs, users, roles, apis, discovery), their paging parameters, 404 on `orders/{id}`, 400 on `users/groups/members`, role detail and mapped users, `discovery/permissions`, or the `x-correlation-id` header vendor support asks for, or when capturing fixtures with `scripts/capture_corpus.py` or probing a credential with `scripts/probe_access.py`. Also when setting up a read-only or service API user, choosing its role permissions or group, or when a new credential's lists come back empty.
+description: Known CertiNext vendor API bugs and quirks in certificate ordering (SSL.com, X-Product-Code, EMS-1162) and in domain listing and filtering. Use when editing certinext/ssl_certificates.py, certinext/domains.py, certinext/cli/issue_cert.py, dcv_update.py, or README.md sections about ordering certificates or listing domains, or when an order fails with EMS-1162 Invalid Product Code. Also when creating SSL.com domain records or debugging dns-persist DCV (a 400 on create, a verify that 422s with MPIC failed, or `policy=wildcard`). Also for the v3 CLM paths (`/api/v3/certinext/` orders, audit-logs, users, roles, apis, discovery), their paging parameters, 404 on `orders/{id}`, 400 on `users/groups/members`, role detail and mapped users, `discovery/permissions`, or the `x-correlation-id` header vendor support asks for, or when capturing fixtures with `scripts/capture_corpus.py` or probing a credential with `scripts/probe_access.py`. Also when setting up a read-only or service API user, choosing its role permissions or group, or when a new credential's lists come back empty. Also when creating or copying a custom role or a REST API key, when a v3 write returns 500 or 400 about `requestDetails`, or when the sandbox v3 paths differ from prod.
 ---
 
 ## Ordering from SSL.com (GitLab #39, vendor #187868, ADR 0020 amendment)
@@ -201,6 +201,10 @@ credentials, orders). Fixtures are `tests/fixtures/corpus/{prod,sandbox}/v3-*.js
   all strings and **no name** (`get_role()`). `users/roles/{id}/users` ("Get
   mapped users") **never lists users**, only `mappedUsersCount`, even for a
   role with 4 users: don't wrap it.
+- **v3 writes (2026-12-01):** role permission grants return 500 (create by
+  name, grant in the portal), roles have no API DELETE, REST keys go through
+  the portal, and sandbox dropped `requestDetails`. Read
+  [references/v3-writes.md](references/v3-writes.md) before any v3 write.
 - **`discovery/permissions/available` is a fixed 20-entry tree** (12 roots with
   `parentPermissionId: ""`, 8 children) that ignores every paging parameter.
   Its ids are not role `permissionId`s, so it is not "what a role can hold";
