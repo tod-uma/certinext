@@ -15,6 +15,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from ._tls import ProxySpec, VerifySpec
 from .accounts import AccountAccessor
 from .api_credentials import ApiCredentialAccessor
 from .audit import AuditAccessor
@@ -67,6 +68,9 @@ class CertiNextSession:
         timeout: TimeoutSpec | None = None,
         create_timeout: TimeoutSpec | None = None,
         retry: RetryPolicy | None = None,
+        *,
+        proxy: ProxySpec | None = None,
+        verify: VerifySpec | None = None,
     ) -> None:
         """
         Args:
@@ -87,6 +91,14 @@ class CertiNextSession:
                 :class:`~certinext.client.CertiNextClient`.
             retry: Retry policy for reads, or None (the default) for none.
                 See :class:`~certinext.retry.RetryPolicy`.
+            proxy: Proxy URL for every request, overriding the environment.
+                See :class:`~certinext.client.CertiNextClient`.
+            verify: TLS trust (:class:`ssl.SSLContext` or CA bundle path).
+                See :class:`~certinext.client.CertiNextClient` and ADR 0034.
+
+        Raises:
+            FileNotFoundError: If *verify* is a CA bundle path that does
+                not exist.
         """
         from . import BASE_URL, SANDBOX_BASE_URL, SANDBOX_TOKEN_URL, TOKEN_URL
         self.sandbox = sandbox
@@ -95,6 +107,7 @@ class CertiNextSession:
         self._client = CertiNextClient(
             resolved_base, resolved_token, client_id, client_secret, scope,
             timeout=timeout, create_timeout=create_timeout, retry=retry,
+            proxy=proxy, verify=verify,
         )
         self.accounts = AccountAccessor(self._client)
         self.catalog = CatalogAccessor(self._client)

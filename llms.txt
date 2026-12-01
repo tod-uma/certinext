@@ -18,6 +18,9 @@ run `certinext healthcheck` before relying on any endpoint.
   `sess.audit`, `sess.users`, `sess.api_credentials`, `sess.v3_orders`),
   credentials/config/keyring
   setup, error handling, and known vendor-API quirks (search for "Note:").
+  Behind a proxy, or embedded somewhere that sets `SSL_CERT_FILE` (Splunk
+  10.2): `session(proxy=..., verify=...)`, see
+  [Proxies and CA trust](README.md#proxies-and-ca-trust).
 - [AGENTS.md](AGENTS.md): operational facts for coding agents working in
   this repo — dev setup, test/lint/type-check commands, release process,
   branch conventions.

@@ -47,5 +47,6 @@ Numbering is sequential and never reused.
 | [0031](0031-library-loggers-honour-structlog-config-else-stdlib.md) | Library loggers use the program's structlog setup, or stdlib logging when there is none; never stdout by default | accepted |
 | [0032](0032-vendor-correlation-id-on-errors-and-debug-log.md) | Record the vendor's `x-correlation-id` on API errors and on every response at DEBUG | accepted |
 | [0033](0033-v3-walks-opt-in-strict-completeness.md) | v3 list walks stay lenient by default; `require_complete=True` raises `CertiNextIncompleteListError` (`short_of_total` / `repeated_page` / `unexpected_envelope`) | accepted |
+| [0034](0034-explicit-proxy-and-verify-ignore-missing-ssl-cert-file.md) | `session(proxy=, verify=)` reach the API and token requests; an `SSL_CERT_FILE`/`SSL_CERT_DIR` naming a missing path is ignored with one WARNING and `certifi` is used | accepted |
 
 See also: [docs/wishlist/](../wishlist/) for deferred ideas not yet committed to.

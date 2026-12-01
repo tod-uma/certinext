@@ -125,6 +125,7 @@ name = "certinext"
 version = "1.5.0rc4"
 source = { editable = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -162,6 +163,7 @@ keyring = [
 
 [package.metadata]
 requires-dist = [
+    { name = "certifi" },
     { name = "cryptography", marker = "extra == 'csr'", specifier = ">=42.0.0" },
     { name = "cryptography", marker = "extra == 'dev'", specifier = ">=42.0.0" },
     { name = "dnspython", marker = "extra == 'dev'", specifier = ">=2.0" },

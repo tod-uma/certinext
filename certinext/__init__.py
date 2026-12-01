@@ -60,6 +60,7 @@ import sys
 import warnings
 
 from ._secret_file import read_secret_file
+from ._tls import ProxySpec, VerifySpec
 from .accounts import (
     AccountAccessor,
     AccountInfo,
@@ -167,6 +168,9 @@ def session(
     create_timeout: TimeoutSpec | None = None,
     client_secret_file: str | os.PathLike[str] | None = None,
     retry: RetryPolicy | None = None,
+    *,
+    proxy: ProxySpec | None = None,
+    verify: VerifySpec | None = None,
 ) -> CertiNextSession:
     """Create and return a new `CertiNextSession`.
 
@@ -202,6 +206,15 @@ def session(
             on the first failure. ``retry=RetryPolicy()`` retries 429 and
             502/503/504 up to three tries, honouring ``Retry-After``. Writes
             are never retried. See :class:`RetryPolicy` (ADR 0025).
+        proxy: Proxy URL (``"http://proxy.example.edu:3128"``) for every
+            request, the token request included. Overrides the environment's
+            proxy settings, ``NO_PROXY`` too. None (the default) keeps them.
+        verify: TLS trust: an :class:`ssl.SSLContext` or a CA bundle path.
+            Wins over ``SSL_CERT_FILE``/``SSL_CERT_DIR``. None (the default)
+            honours those when they name something that exists; one naming a
+            missing path (Splunk 10.2 exports such an ``SSL_CERT_FILE``) is
+            ignored with one WARNING and the bundled ``certifi`` store is
+            used (ADR 0034).
 
     Returns:
         A configured `CertiNextSession` ready to make API calls.
@@ -211,6 +224,8 @@ def session(
             given.
         CertiNextSecretFileError: If ``client_secret_file`` is missing,
             unreadable, unsafe or empty.
+        FileNotFoundError: If ``verify`` is a CA bundle path that does not
+            exist.
     """
     if client_secret_file is not None and os.fspath(client_secret_file).strip():
         if client_secret:
@@ -229,6 +244,7 @@ def session(
     return CertiNextSession(
         resolved_base, resolved_token, client_id, client_secret, scope, sandbox,
         timeout=timeout, create_timeout=create_timeout, retry=retry,
+        proxy=proxy, verify=verify,
     )
 
 

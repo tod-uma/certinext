@@ -18,6 +18,7 @@ from typing import Any, TypeVar, cast
 import httpx
 
 from ._log import get_logger
+from ._tls import ProxySpec, VerifySpec, resolve_verify
 from .auth import OAuth2ClientCredentials
 from .exceptions import (
     CertiNextAPIError,
@@ -189,6 +190,9 @@ class CertiNextClient:
         timeout: TimeoutSpec | None = None,
         create_timeout: TimeoutSpec | None = None,
         retry: RetryPolicy | None = None,
+        *,
+        proxy: ProxySpec | None = None,
+        verify: VerifySpec | None = None,
     ) -> None:
         """
         Args:
@@ -204,15 +208,33 @@ class CertiNextClient:
             retry: Retry policy for :meth:`get` and :meth:`get_bytes`, or
                 None (the default) to raise on the first failure. Writes are
                 never retried. See :class:`~certinext.retry.RetryPolicy`.
+            proxy: Proxy URL for every request, the token request included.
+                Overrides the environment's proxy settings (``HTTPS_PROXY``
+                and ``NO_PROXY`` alike); None keeps them.
+            verify: TLS trust: an :class:`ssl.SSLContext` or a CA bundle
+                path. Wins over ``SSL_CERT_FILE``/``SSL_CERT_DIR``. None
+                honours those when they exist, and ignores one that names a
+                missing path with a WARNING, using ``certifi`` (ADR 0034).
+
+        Raises:
+            FileNotFoundError: If *verify* is a CA bundle path that does
+                not exist.
         """
         self.base_url = base_url.rstrip("/")
-        self._auth = OAuth2ClientCredentials(token_url, client_id, client_secret, scope)
+        # Resolved once, so a missing SSL_CERT_FILE warns once per client and
+        # the token request trusts exactly what the API requests trust.
+        resolved_verify = resolve_verify(verify)
+        self._auth = OAuth2ClientCredentials(
+            token_url, client_id, client_secret, scope, verify=resolved_verify, proxy=proxy,
+        )
         self.timeout = _as_timeout(timeout, _TIMEOUT)
         self.create_timeout = _as_timeout(create_timeout, _CREATE_TIMEOUT)
         self.retry = retry
         # follow_redirects matches the requests.Session default this client
         # was originally built on; httpx does not follow redirects by default.
-        self._session = httpx.Client(timeout=self.timeout, follow_redirects=True)
+        self._session = httpx.Client(
+            timeout=self.timeout, follow_redirects=True, verify=resolved_verify, proxy=proxy,
+        )
 
     def _headers(self) -> dict[str, str]:
         """Build request headers with a fresh bearer token."""
