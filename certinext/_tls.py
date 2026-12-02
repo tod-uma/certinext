@@ -23,15 +23,18 @@ builds and every request then fails ``CERTIFICATE_VERIFY_FAILED``.
 
 :func:`resolve_verify` decides what to hand httpx as ``verify=``. An explicit
 value wins; an environment path that exists is honoured (a TLS-inspecting
-proxy's CA is legitimate) and loaded once, so the API client and every later
-token request trust the same store; one that names nothing is ignored with a
-single WARNING and the bundled ``certifi`` store is used instead; one that
-exists but is the wrong type (a directory in ``SSL_CERT_FILE``, a file in
-``SSL_CERT_DIR``) is a configuration error and raises. ADR 0034.
+proxy's CA is legitimate) and resolved once, so the API client and every
+later token request share one context; one that names nothing is ignored
+with a single WARNING and the bundled ``certifi`` store is used instead; one
+that exists but is the wrong type (a directory or special file in
+``SSL_CERT_FILE``, anything but a directory in ``SSL_CERT_DIR``) is a
+configuration error and raises. ADR 0034.
 """
 
+import errno
 import os
 import ssl
+import stat
 from typing import Literal
 
 import certifi
@@ -58,6 +61,50 @@ def _certifi_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=certifi.where())
 
 
+def _stat_or_none(path: str) -> os.stat_result | None:
+    """Stat *path*, following symlinks, treating "not there" as None.
+
+    One ``stat`` call classifies the path, so a FIFO or other special file is
+    seen for what it is before OpenSSL opens it (opening a FIFO with no writer
+    blocks forever, and no request timeout covers client construction).
+
+    Args:
+        path: The path to classify.
+
+    Returns:
+        The stat result, or None when *path* (or a component of it) does not
+        exist, including a dangling symlink.
+
+    Raises:
+        OSError: For any other stat failure (for example ``PermissionError``
+            on a directory the process cannot search), with ``filename`` set.
+    """
+    try:
+        return os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _require_regular_file(st: os.stat_result, path: str, what: str) -> None:
+    """Raise unless *st* describes a regular file usable as a CA bundle.
+
+    Args:
+        st: The stat result for *path*.
+        path: The path, for the exception's ``filename``.
+        what: How to name the source in the message, e.g. ``"SSL_CERT_FILE"``.
+
+    Raises:
+        IsADirectoryError: If *path* is a directory.
+        OSError: ``EINVAL`` if *path* is a FIFO, socket, device or other
+            special file.
+    """
+    if stat.S_ISDIR(st.st_mode):
+        raise IsADirectoryError(errno.EISDIR, f"{what} names a directory, not a CA bundle file", path)
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(errno.EINVAL, f"{what} names a special file (FIFO, socket or device), not a CA bundle file",
+                      path)
+
+
 def _context_from_path(path: str | os.PathLike[str]) -> ssl.SSLContext:
     """Build an SSL context from a caller-supplied CA bundle path.
 
@@ -76,12 +123,14 @@ def _context_from_path(path: str | os.PathLike[str]) -> ssl.SSLContext:
         FileNotFoundError: If *path* does not exist; the exception's
             ``filename`` names it.
         IsADirectoryError: If *path* is a directory, likewise named.
+        OSError: If *path* is a special file (``EINVAL``), or can't be
+            stat'ed (for example ``PermissionError``), likewise named.
     """
     fspath = os.fspath(path)
-    if os.path.isdir(fspath):
-        raise IsADirectoryError(21, "CA bundle passed as verify= is a directory, not a file", fspath)
-    if not os.path.exists(fspath):
-        raise FileNotFoundError(2, "CA bundle passed as verify= does not exist", fspath)
+    st = _stat_or_none(fspath)
+    if st is None:
+        raise FileNotFoundError(errno.ENOENT, "CA bundle passed as verify= does not exist", fspath)
+    _require_regular_file(st, fspath, "verify=")
     return ssl.create_default_context(cafile=fspath)
 
 
@@ -89,8 +138,10 @@ def _context_from_env(variable: str, path: str) -> ssl.SSLContext:
     """Build the SSL context an ``SSL_CERT_FILE``/``SSL_CERT_DIR`` value asks for.
 
     Mirrors httpx's own use of the variable (``cafile=`` for the file,
-    ``capath=`` for the directory), but loads it once here so the trust store
-    can't change between the API client and a later token request.
+    ``capath=`` for the directory), but resolves it once here so a later
+    token request can't pick up a changed environment. A file's certificates
+    are read now; a directory's are looked up by OpenSSL as needed, so only
+    its (absolute) path is fixed here.
 
     Args:
         variable: ``"SSL_CERT_FILE"`` or ``"SSL_CERT_DIR"``.
@@ -104,19 +155,23 @@ def _context_from_env(variable: str, path: str) -> ssl.SSLContext:
         IsADirectoryError: If ``SSL_CERT_FILE`` names an existing directory.
         NotADirectoryError: If ``SSL_CERT_DIR`` names an existing
             non-directory.
+        OSError: If ``SSL_CERT_FILE`` names a special file (``EINVAL``), or
+            *path* can't be stat'ed for a reason other than not existing
+            (for example ``PermissionError``).
     """
     want_dir = variable == "SSL_CERT_DIR"
-    if not os.path.exists(path):
+    st = _stat_or_none(path)
+    if st is None:
         kind = "directory" if want_dir else "file"
         log.warning(f"{variable} names a missing {kind}; using the certifi CA bundle",
                     variable=variable, path=path)
         return _certifi_context()
-    if want_dir and not os.path.isdir(path):
-        raise NotADirectoryError(20, f"{variable} names something that is not a directory", path)
-    if not want_dir and os.path.isdir(path):
-        raise IsADirectoryError(21, f"{variable} names a directory, not a CA bundle file", path)
     if want_dir:
-        return ssl.create_default_context(capath=path)
+        if not stat.S_ISDIR(st.st_mode):
+            raise NotADirectoryError(errno.ENOTDIR, f"{variable} names something that is not a directory", path)
+        # capath is consulted lazily, so pin it against a later chdir().
+        return ssl.create_default_context(capath=os.path.abspath(path))
+    _require_regular_file(st, path, variable)
     return ssl.create_default_context(cafile=path)
 
 
@@ -127,7 +182,7 @@ def resolve_verify(verify: VerifySpec | None) -> ssl.SSLContext | Literal[True]:
 
     1. An explicit *verify* (context, or a CA bundle path turned into one).
     2. ``SSL_CERT_FILE`` (else ``SSL_CERT_DIR``, matching httpx's own order)
-       naming an existing file (directory): a context loaded from it now,
+       naming an existing file (directory): a context built from it now,
        so later token requests can't pick up a changed environment.
     3. Such a variable naming nothing: one WARNING naming the variable and
        path, then the bundled ``certifi`` store.
@@ -145,9 +200,12 @@ def resolve_verify(verify: VerifySpec | None) -> ssl.SSLContext | Literal[True]:
 
     Raises:
         FileNotFoundError: If *verify* is a path that does not exist.
-        IsADirectoryError: If *verify* or ``SSL_CERT_FILE`` names a directory.
-        NotADirectoryError: If ``SSL_CERT_DIR`` names something that is not
-            a directory.
+        IsADirectoryError: If *verify* names a directory, or *verify* is
+            None and the selected ``SSL_CERT_FILE`` names an existing one.
+        NotADirectoryError: If *verify* is None and the selected
+            ``SSL_CERT_DIR`` names an existing non-directory.
+        OSError: If the path names a special file (``EINVAL``) or can't be
+            stat'ed for a reason other than not existing.
         ssl.SSLError: If the CA file or directory can't be loaded (for
             example a bundle with no certificates).
     """

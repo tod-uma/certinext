@@ -46,21 +46,30 @@ keyword-only arguments, and `OAuth2ClientCredentials` takes the same two:
   given to the API client and the token request. In order of precedence:
   1. An explicit value wins. A path becomes an `SSLContext` here, because
      httpx 0.28 deprecates `verify=<str>`. A path that doesn't exist
-     raises `FileNotFoundError`, and a directory raises
-     `IsADirectoryError`, both with `filename` set.
+     raises `FileNotFoundError`, a directory raises `IsADirectoryError`,
+     and a FIFO, socket or device raises `OSError` (`EINVAL`), all with
+     `filename` set. Only a regular file is opened: OpenSSL opening a FIFO
+     with no writer blocks forever, and no request timeout covers client
+     construction.
   2. `SSL_CERT_FILE` (else `SSL_CERT_DIR`, httpx's own order) naming an
-     existing file (directory) is loaded into an `SSLContext` right then
-     (`cafile=` / `capath=`, as httpx does). A TLS-inspecting proxy's CA is
+     existing file (directory) becomes an `SSLContext` right then
+     (`cafile=` / `capath=`, as httpx does). A file's certificates are read
+     then; a directory is registered by its absolute path and OpenSSL looks
+     its certificates up as verifications need them. A TLS-inspecting proxy's CA is
      a legitimate use. Loading it once, rather than handing httpx `True`,
      means a later token request (a fresh `httpx.post()`) can't pick up a
      changed environment and trust a different store from the API client.
-  3. Such a variable naming a missing path logs one WARNING
+  3. Such a variable naming a missing path (a dangling symlink included)
+     logs one WARNING
      (`SSL_CERT_FILE names a missing file; using the certifi CA bundle`,
      fields `variable` and `path`), and the bundled `certifi` store is used.
   4. Such a variable naming an existing path of the wrong type (a directory
-     in `SSL_CERT_FILE`, a file in `SSL_CERT_DIR`) raises
-     `IsADirectoryError` / `NotADirectoryError` naming the variable and
-     path. Somebody set that on purpose and got it wrong; falling back to
+     or special file in `SSL_CERT_FILE`, anything but a directory in
+     `SSL_CERT_DIR`) raises `IsADirectoryError` / `OSError` (`EINVAL`) /
+     `NotADirectoryError` naming the variable and path. So does a path that
+     can't be stat'ed for a reason other than not existing (for example
+     `PermissionError` on a parent directory): only a missing path falls
+     back. Somebody set that on purpose and got it wrong; falling back to
      `certifi` would quietly drop the trust they meant to configure. Before
      this change httpx failed too, only less legibly: a bare
      `PermissionError` at build for the first, `CERTIFICATE_VERIFY_FAILED`
@@ -87,8 +96,10 @@ the easiest way to misconfigure the client.
   message naming it.
 - Good, because the API client and every token request share one trust
   store for the client's lifetime.
-- Bad, because an `SSL_CERT_FILE` / `SSL_CERT_DIR` whose contents change
-  on disk is not re-read until a new client is built. httpx re-read it per
+- Bad, because an `SSL_CERT_FILE` whose contents change on disk is not
+  re-read until a new client is built. (An `SSL_CERT_DIR` is not a
+  snapshot: OpenSSL looks certificates up in it as needed and caches what
+  it has loaded, now in one context shared by the API and token requests.) httpx re-read it per
   client, and the token request built a client per fetch, so a rotated CA
   bundle used to reach token fetches (only) without a restart.
 - Bad, because a deployment that deliberately pointed `SSL_CERT_FILE` at a

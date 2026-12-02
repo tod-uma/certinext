@@ -14,7 +14,12 @@
 
 """Tests for proxy=/verify= and the SSL_CERT_FILE/SSL_CERT_DIR handling (#49, ADR 0034)."""
 
+import errno
+import os
 import ssl
+import stat
+import sys
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -99,6 +104,36 @@ def _token_response() -> MagicMock:
     return resp
 
 
+def _fake_stat(monkeypatch: pytest.MonkeyPatch, target: str, result: os.stat_result | OSError) -> None:
+    """Make ``os.stat`` report *result* for *target* only, delegating every other path.
+
+    Args:
+        monkeypatch: Used to patch ``os.stat`` for the test only.
+        target: The path whose stat is faked.
+        result: The stat result to return, or the exception to raise.
+    """
+    real_stat = os.stat
+
+    def fake(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        """Return or raise *result* for *target*; call the real ``os.stat`` otherwise."""
+        if os.fspath(path) == target:
+            if isinstance(result, OSError):
+                raise result
+            return result
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", fake)
+
+
+def _fifo_stat() -> os.stat_result:
+    """Return a stat result describing a FIFO, for platforms that can't make one.
+
+    Returns:
+        An :class:`os.stat_result` whose mode is ``S_IFIFO``.
+    """
+    return os.stat_result((stat.S_IFIFO | 0o644, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+
+
 class TestMissingCertEnv:
     """A SSL_CERT_FILE/SSL_CERT_DIR that names nothing is ignored with one warning."""
 
@@ -141,6 +176,28 @@ class TestMissingCertEnv:
         assert isinstance(verify, ssl.SSLContext)
         assert [e["variable"] for e in _tls_warnings(logs)] == ["SSL_CERT_DIR"]
 
+    def test_missing_cert_file_wins_over_existing_cert_dir(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """httpx's order: a set SSL_CERT_FILE is chosen even when missing, so SSL_CERT_DIR is not consulted."""
+        monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+        monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+        with capture_logs() as logs:
+            assert isinstance(resolve_verify(None), ssl.SSLContext)
+        assert [e["variable"] for e in _tls_warnings(logs)] == ["SSL_CERT_FILE"]
+
+    def test_unstatable_cert_file_raises_instead_of_falling_back(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """Only a missing path falls back; a PermissionError (say) is a config error and surfaces."""
+        target = str(tmp_path / "locked" / "ca.pem")
+        monkeypatch.setenv("SSL_CERT_FILE", target)
+        _fake_stat(monkeypatch, target, PermissionError(errno.EACCES, "Permission denied", target))
+        with capture_logs() as logs, pytest.raises(PermissionError) as excinfo:
+            resolve_verify(None)
+        assert excinfo.value.filename == target
+        assert _tls_warnings(logs) == []
+
     def test_empty_cert_file_counts_as_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """httpx reads the variable with os.environ.get(); an empty value is unset there too."""
         monkeypatch.setenv("SSL_CERT_FILE", "")
@@ -177,6 +234,23 @@ class TestExistingCertEnv:
         with capture_logs() as logs:
             assert isinstance(resolve_verify(None), ssl.SSLContext)
         assert _tls_warnings(logs) == []
+
+    def test_cert_file_is_passed_as_cafile(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The usable-file branch loads that file, not some other store."""
+        monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+        with patch("certinext._tls.ssl.create_default_context") as create:
+            assert resolve_verify(None) is create.return_value
+        create.assert_called_once_with(cafile=certifi.where())
+
+    def test_relative_cert_dir_is_pinned_as_absolute_capath(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """OpenSSL reads capath lazily, so a relative SSL_CERT_DIR must survive a later chdir()."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("SSL_CERT_DIR", ".")
+        with patch("certinext._tls.ssl.create_default_context") as create:
+            assert resolve_verify(None) is create.return_value
+        create.assert_called_once_with(capath=str(tmp_path))
 
     def test_env_change_after_build_does_not_reach_token_request(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
@@ -216,6 +290,50 @@ class TestWrongTypeCertEnv:
         assert _tls_warnings(logs) == []
 
 
+    def test_cert_file_naming_a_special_file_raises(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """A FIFO would block OpenSSL's open forever at build; it is refused before any open (R9)."""
+        target = str(tmp_path / "ca.pem")
+        monkeypatch.setenv("SSL_CERT_FILE", target)
+        _fake_stat(monkeypatch, target, _fifo_stat())
+        with (
+            capture_logs() as logs,
+            pytest.raises(OSError) as excinfo,
+            patch("certinext._tls.ssl.create_default_context") as create,
+        ):
+            resolve_verify(None)
+        assert excinfo.value.errno == errno.EINVAL
+        assert excinfo.value.filename == target
+        assert "SSL_CERT_FILE" in str(excinfo.value)
+        create.assert_not_called()
+        assert _tls_warnings(logs) == []
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX FIFO")
+    def test_real_fifo_in_cert_file_does_not_hang(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """The real thing: with no writer, opening the FIFO would block; the build must fail fast."""
+        fifo = tmp_path / "ca.pem"
+        if sys.platform != "win32":  # always true here (skipif); lets type checkers see os.mkfifo
+            os.mkfifo(fifo)
+        monkeypatch.setenv("SSL_CERT_FILE", str(fifo))
+        raised: list[BaseException] = []
+
+        def build() -> None:
+            """Resolve from the environment, recording what it raised."""
+            try:
+                resolve_verify(None)
+            except BaseException as exc:
+                raised.append(exc)
+
+        worker = threading.Thread(target=build, daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        assert not worker.is_alive(), "resolve_verify blocked opening a FIFO"
+        assert len(raised) == 1
+        assert isinstance(raised[0], OSError)
+        assert raised[0].errno == errno.EINVAL
+
+
 class TestExplicitVerify:
     """An explicit verify= wins over the environment."""
 
@@ -249,6 +367,18 @@ class TestExplicitVerify:
         with pytest.raises(IsADirectoryError) as excinfo:
             certinext.session(client_id="a", client_secret="b", verify=tmp_path)
         assert excinfo.value.filename == str(tmp_path)
+
+    def test_special_file_path_raises_before_opening(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """An explicit FIFO is refused by type rather than handed to OpenSSL's blocking open (R9)."""
+        target = str(tmp_path / "ca.pem")
+        _fake_stat(monkeypatch, target, _fifo_stat())
+        with pytest.raises(OSError) as excinfo, patch("certinext._tls.ssl.create_default_context") as create:
+            resolve_verify(target)
+        assert excinfo.value.errno == errno.EINVAL
+        assert excinfo.value.filename == target
+        create.assert_not_called()
 
 
 class TestProxy:
