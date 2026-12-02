@@ -223,9 +223,10 @@ class CertiNextClient:
                 None and the selected ``SSL_CERT_FILE`` names an existing one.
             NotADirectoryError: If *verify* is None and the selected
                 ``SSL_CERT_DIR`` names an existing non-directory.
-            OSError: If that path is a special file such as a FIFO
-                (``EINVAL``), or can't be stat'ed for a reason other than
-                not existing. See ADR 0034.
+            OSError: If the CA bundle (*verify*, or the selected
+                ``SSL_CERT_FILE``) is a special file such as a FIFO
+                (``EINVAL``), or the path can't be stat'ed for a reason
+                other than not existing. See ADR 0034.
         """
         self.base_url = base_url.rstrip("/")
         # Resolved once, so a missing SSL_CERT_FILE warns once per client and

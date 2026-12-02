@@ -182,9 +182,10 @@ class TestMissingCertEnv:
         """httpx's order: a set SSL_CERT_FILE is chosen even when missing, so SSL_CERT_DIR is not consulted."""
         monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
         monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
-        with capture_logs() as logs:
-            assert isinstance(resolve_verify(None), ssl.SSLContext)
+        with capture_logs() as logs, patch("certinext._tls.ssl.create_default_context") as create:
+            assert resolve_verify(None) is create.return_value
         assert [e["variable"] for e in _tls_warnings(logs)] == ["SSL_CERT_FILE"]
+        create.assert_called_once_with(cafile=certifi.where())
 
     def test_unstatable_cert_file_raises_instead_of_falling_back(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
@@ -235,12 +236,14 @@ class TestExistingCertEnv:
             assert isinstance(resolve_verify(None), ssl.SSLContext)
         assert _tls_warnings(logs) == []
 
-    def test_cert_file_is_passed_as_cafile(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """The usable-file branch loads that file, not some other store."""
-        monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    def test_cert_file_is_passed_as_cafile(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        """The usable-file branch loads that file, not some other store (a path distinct from certifi's)."""
+        bundle = tmp_path / "proxy-ca.pem"
+        bundle.write_text("placeholder; the loader is mocked\n", encoding="utf-8")
+        monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
         with patch("certinext._tls.ssl.create_default_context") as create:
             assert resolve_verify(None) is create.return_value
-        create.assert_called_once_with(cafile=certifi.where())
+        create.assert_called_once_with(cafile=str(bundle))
 
     def test_relative_cert_dir_is_pinned_as_absolute_capath(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
@@ -250,7 +253,27 @@ class TestExistingCertEnv:
         monkeypatch.setenv("SSL_CERT_DIR", ".")
         with patch("certinext._tls.ssl.create_default_context") as create:
             assert resolve_verify(None) is create.return_value
-        create.assert_called_once_with(capath=str(tmp_path))
+        capath = create.call_args.kwargs["capath"]
+        assert os.path.isabs(capath)
+        assert os.path.samefile(capath, tmp_path)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX resolves .. after a symlink; Windows doesn't")
+    def test_cert_dir_through_symlink_dotdot_keeps_the_kernels_directory(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    ) -> None:
+        """link/../ca names the symlink target's sibling; abspath would pick cwd's own ca/ (R10)."""
+        app, team = tmp_path / "app", tmp_path / "team"
+        (team / "current").mkdir(parents=True)
+        (team / "ca").mkdir()
+        (app / "ca").mkdir(parents=True)
+        (app / "link").symlink_to(team / "current", target_is_directory=True)
+        monkeypatch.chdir(app)
+        monkeypatch.setenv("SSL_CERT_DIR", "link/../ca")
+        with patch("certinext._tls.ssl.create_default_context") as create:
+            resolve_verify(None)
+        capath = create.call_args.kwargs["capath"]
+        assert os.path.isabs(capath)
+        assert os.path.samefile(capath, team / "ca")
 
     def test_env_change_after_build_does_not_reach_token_request(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,

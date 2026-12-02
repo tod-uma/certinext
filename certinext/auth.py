@@ -85,9 +85,10 @@ class OAuth2ClientCredentials:
                 None and the selected ``SSL_CERT_FILE`` names an existing one.
             NotADirectoryError: If *verify* is None and the selected
                 ``SSL_CERT_DIR`` names an existing non-directory.
-            OSError: If that path is a special file such as a FIFO
-                (``EINVAL``), or can't be stat'ed for a reason other than
-                not existing.
+            OSError: If the CA bundle (*verify*, or the selected
+                ``SSL_CERT_FILE``) is a special file such as a FIFO
+                (``EINVAL``), or the path can't be stat'ed for a reason
+                other than not existing.
             ssl.SSLError: If the CA file or directory can't be loaded.
         """
         self.token_url = token_url

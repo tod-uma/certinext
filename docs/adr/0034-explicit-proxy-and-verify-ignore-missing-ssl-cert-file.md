@@ -48,13 +48,18 @@ keyword-only arguments, and `OAuth2ClientCredentials` takes the same two:
      httpx 0.28 deprecates `verify=<str>`. A path that doesn't exist
      raises `FileNotFoundError`, a directory raises `IsADirectoryError`,
      and a FIFO, socket or device raises `OSError` (`EINVAL`), all with
-     `filename` set. Only a regular file is opened: OpenSSL opening a FIFO
-     with no writer blocks forever, and no request timeout covers client
-     construction.
+     `filename` set. Only a path that is a regular file when stat'ed is
+     handed to OpenSSL: OpenSSL opening a FIFO with no writer blocks
+     forever, and no request timeout covers client construction. OpenSSL
+     opens the path by name afterwards, so a file swapped or a symlink
+     retargeted between the two isn't caught; the check is for a
+     misconfigured path, not a hostile filesystem.
   2. `SSL_CERT_FILE` (else `SSL_CERT_DIR`, httpx's own order) naming an
      existing file (directory) becomes an `SSLContext` right then
      (`cafile=` / `capath=`, as httpx does). A file's certificates are read
-     then; a directory is registered by its absolute path and OpenSSL looks
+     then; a directory is registered by its path (a relative one prefixed
+     with the current directory, without collapsing `..`, which on POSIX
+     would change which directory a `link/..` names) and OpenSSL looks
      its certificates up as verifications need them. A TLS-inspecting proxy's CA is
      a legitimate use. Loading it once, rather than handing httpx `True`,
      means a later token request (a fresh `httpx.post()`) can't pick up a
@@ -66,10 +71,10 @@ keyword-only arguments, and `OAuth2ClientCredentials` takes the same two:
   4. Such a variable naming an existing path of the wrong type (a directory
      or special file in `SSL_CERT_FILE`, anything but a directory in
      `SSL_CERT_DIR`) raises `IsADirectoryError` / `OSError` (`EINVAL`) /
-     `NotADirectoryError` naming the variable and path. So does a path that
-     can't be stat'ed for a reason other than not existing (for example
-     `PermissionError` on a parent directory): only a missing path falls
-     back. Somebody set that on purpose and got it wrong; falling back to
+     `NotADirectoryError` naming the variable and path. A path that can't
+     be stat'ed for a reason other than not existing (for example
+     `PermissionError` on a parent directory) raises too, as the OS error
+     (naming the path, not the variable): only a missing path falls back. Somebody set that on purpose and got it wrong; falling back to
      `certifi` would quietly drop the trust they meant to configure. Before
      this change httpx failed too, only less legibly: a bare
      `PermissionError` at build for the first, `CERTIFICATE_VERIFY_FAILED`

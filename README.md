@@ -1802,10 +1802,11 @@ Both settings apply to every request, the OAuth token request included.
   missing, certinext logs one
   WARNING with the path and uses the bundled `certifi` store instead. When
   it names the wrong kind of thing (a directory or special file in
-  `SSL_CERT_FILE`, anything but a directory in `SSL_CERT_DIR`), or a path
-  certinext can't check (for example a parent directory it can't search),
-  building the session raises an `OSError` subclass naming the variable
-  and path. Splunk 10.2 exports `SSL_CERT_FILE=$SPLUNK_HOME/openssl/cert.pem`
+  `SSL_CERT_FILE`, anything but a directory in `SSL_CERT_DIR`), building
+  the session raises an `OSError` subclass naming the variable and path.
+  A path certinext can't check (for example under a parent directory it
+  can't search) raises the operating system's own error, which names the
+  path but not the variable. Splunk 10.2 exports `SSL_CERT_FILE=$SPLUNK_HOME/openssl/cert.pem`
   without shipping that file; before 1.5.0rc4 this made `certinext.session()`
   fail with a bare `FileNotFoundError`.
 

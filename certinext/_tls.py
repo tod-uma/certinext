@@ -134,6 +134,29 @@ def _context_from_path(path: str | os.PathLike[str]) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=fspath)
 
 
+def _anchor_to_cwd(path: str) -> str:
+    """Make *path* absolute against the current directory, naming the same directory.
+
+    OpenSSL consults ``capath`` lazily, so a relative ``SSL_CERT_DIR`` must
+    survive a later ``chdir()``. :func:`os.path.abspath` won't do on POSIX:
+    it collapses ``link/..`` lexically, while the kernel resolves ``..``
+    from the symlink's target, so the two can name different directories.
+    Joining keeps every component for the kernel to resolve. Windows
+    resolves ``..`` lexically itself, so ``abspath`` (which also handles
+    drive-relative paths such as ``C:certs``) matches what it would open.
+
+    Args:
+        path: The directory path, relative or absolute.
+
+    Returns:
+        *path* unchanged if already absolute (POSIX), else an absolute
+        spelling of the same directory.
+    """
+    if os.name == "nt":
+        return os.path.abspath(path)
+    return os.path.join(os.getcwd(), path)
+
+
 def _context_from_env(variable: str, path: str) -> ssl.SSLContext:
     """Build the SSL context an ``SSL_CERT_FILE``/``SSL_CERT_DIR`` value asks for.
 
@@ -141,7 +164,7 @@ def _context_from_env(variable: str, path: str) -> ssl.SSLContext:
     ``capath=`` for the directory), but resolves it once here so a later
     token request can't pick up a changed environment. A file's certificates
     are read now; a directory's are looked up by OpenSSL as needed, so only
-    its (absolute) path is fixed here.
+    its path, anchored to the current directory, is fixed here.
 
     Args:
         variable: ``"SSL_CERT_FILE"`` or ``"SSL_CERT_DIR"``.
@@ -169,8 +192,7 @@ def _context_from_env(variable: str, path: str) -> ssl.SSLContext:
     if want_dir:
         if not stat.S_ISDIR(st.st_mode):
             raise NotADirectoryError(errno.ENOTDIR, f"{variable} names something that is not a directory", path)
-        # capath is consulted lazily, so pin it against a later chdir().
-        return ssl.create_default_context(capath=os.path.abspath(path))
+        return ssl.create_default_context(capath=_anchor_to_cwd(path))
     _require_regular_file(st, path, variable)
     return ssl.create_default_context(cafile=path)
 
@@ -204,8 +226,10 @@ def resolve_verify(verify: VerifySpec | None) -> ssl.SSLContext | Literal[True]:
             None and the selected ``SSL_CERT_FILE`` names an existing one.
         NotADirectoryError: If *verify* is None and the selected
             ``SSL_CERT_DIR`` names an existing non-directory.
-        OSError: If the path names a special file (``EINVAL``) or can't be
-            stat'ed for a reason other than not existing.
+        OSError: If the CA bundle (*verify*, or the selected
+            ``SSL_CERT_FILE``) is a special file (``EINVAL``), or the path
+            can't be stat'ed for a reason other than not existing (the OS
+            error, naming the path but not the variable).
         ssl.SSLError: If the CA file or directory can't be loaded (for
             example a bundle with no certificates).
     """
