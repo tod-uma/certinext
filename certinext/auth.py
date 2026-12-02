@@ -14,13 +14,14 @@
 
 import threading
 import time
-from typing import Optional
+from typing import Literal, Optional
 
 import httpx
 
 from certinext.exceptions import TRANSIENT_STATUS_CODES, CertiNextAuthError
 
 from ._log import get_logger
+from ._tls import ProxySpec, VerifySpec, resolve_verify
 
 log = get_logger(__name__)
 
@@ -53,18 +54,49 @@ class OAuth2ClientCredentials:
     is not part of the API surface the client wraps.
     """
 
-    def __init__(self, token_url: str, client_id: str, client_secret: str, scope: str = "") -> None:
+    def __init__(
+        self,
+        token_url: str,
+        client_id: str,
+        client_secret: str,
+        scope: str = "",
+        *,
+        verify: VerifySpec | Literal[True] | None = None,
+        proxy: ProxySpec | None = None,
+    ) -> None:
         """
         Args:
             token_url: Full URL of the OAuth 2.0 token endpoint.
             client_id: OAuth client ID (your CertiNext account number).
             client_secret: OAuth client secret.
             scope: Optional space-separated OAuth scopes.
+            verify: TLS trust for the token request: an
+                :class:`ssl.SSLContext` or CA bundle path, an already
+                resolved ``True`` (from
+                :class:`~certinext.client.CertiNextClient`), or None to
+                resolve from the environment (ADR 0034).
+            proxy: Proxy URL for the token request, or None to use the
+                environment's proxy settings.
+
+        Raises:
+            FileNotFoundError: If *verify* is a CA bundle path that does
+                not exist.
+            IsADirectoryError: If *verify* names a directory, or *verify* is
+                None and the selected ``SSL_CERT_FILE`` names an existing one.
+            NotADirectoryError: If *verify* is None and the selected
+                ``SSL_CERT_DIR`` names an existing non-directory.
+            OSError: If the CA bundle (*verify*, or the selected
+                ``SSL_CERT_FILE``) is a special file such as a FIFO
+                (``EINVAL``), or the path can't be stat'ed for a reason
+                other than not existing.
+            ssl.SSLError: If the CA file or directory can't be loaded.
         """
         self.token_url = token_url
         self.client_id = client_id
         self.client_secret = client_secret
         self.scope = scope
+        self._verify = True if verify is True else resolve_verify(verify)
+        self._proxy = proxy
         self._access_token: Optional[str] = None
         self._expires_at: float = 0.0
         self._lock = threading.Lock()
@@ -182,7 +214,8 @@ class OAuth2ClientCredentials:
         """
         for delay in (*_TOKEN_RETRY_DELAYS, None):
             try:
-                resp = httpx.post(self.token_url, data=data, timeout=_TOKEN_TIMEOUT)
+                resp = httpx.post(self.token_url, data=data, timeout=_TOKEN_TIMEOUT,
+                                  verify=self._verify, proxy=self._proxy)
             except httpx.TransportError as exc:
                 if delay is None:
                     raise

@@ -1766,6 +1766,8 @@ sess = certinext.session(
     create_timeout=None,  # certificate creation only; default 10s connect / 180s read
     client_secret_file=None,  # path to a file holding the secret, instead of client_secret
     retry=None,         # certinext.RetryPolicy() retries reads on 429/502/503/504
+    proxy=None,         # "http://proxy.example.edu:3128"; overrides HTTPS_PROXY/NO_PROXY
+    verify=None,        # ssl.SSLContext or CA bundle path; see Proxies and CA trust below
 )
 ```
 
@@ -1780,6 +1782,47 @@ always take precedence over the `sandbox` flag.
 </details>
 
 The session obtains and caches an OAuth 2.0 bearer token automatically, refreshing it before it expires.
+
+### Proxies and CA trust
+
+Both settings apply to every request, the OAuth token request included.
+
+- **`proxy=`** sends traffic through the given proxy and replaces the
+  environment's proxy settings (`HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`).
+  Leave it `None` to keep using the environment.
+- **`verify=`** sets which CAs to trust: an `ssl.SSLContext` or the path to
+  a PEM CA bundle. A path that doesn't exist raises `FileNotFoundError`,
+  a directory raises `IsADirectoryError`, and a FIFO or other special file
+  raises `OSError`, naming the path.
+- With **`verify=None`** (the default), `SSL_CERT_FILE` (or else
+  `SSL_CERT_DIR`) is honoured when it names a file (directory) that exists,
+  for example a TLS-inspecting proxy's CA. The choice is made once, when
+  the session is built: a file's certificates are read then, and a
+  directory's are looked up from it as needed. When it names something
+  missing, certinext logs one
+  WARNING with the path and uses the bundled `certifi` store instead. When
+  it names the wrong kind of thing (a directory or special file in
+  `SSL_CERT_FILE`, anything but a directory in `SSL_CERT_DIR`), building
+  the session raises an `OSError` subclass naming the variable and path.
+  A path certinext can't check (for example under a parent directory it
+  can't search) raises the operating system's own error, which names the
+  path but not the variable. Splunk 10.2 exports `SSL_CERT_FILE=$SPLUNK_HOME/openssl/cert.pem`
+  without shipping that file; before 1.5.0rc4 this made `certinext.session()`
+  fail with a bare `FileNotFoundError`.
+
+```python
+import ssl
+import certinext
+
+sess = certinext.session(
+    client_id="YOUR_ACCOUNT_NUMBER",
+    client_secret="YOUR_CLIENT_SECRET",
+    proxy="http://proxy.example.edu:3128",
+    verify=ssl.create_default_context(cafile="/etc/pki/tls/certs/ca-bundle.crt"),
+)
+```
+
+Why it works this way: [ADR 0034](docs/adr/0034-explicit-proxy-and-verify-ignore-missing-ssl-cert-file.md).
 
 ### Supported API
 
