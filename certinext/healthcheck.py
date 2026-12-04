@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from pydantic import ValidationError
 
-from certinext.exceptions import CertiNextAPIError, CertiNextRateLimitError
+from certinext.exceptions import CertiNextAPIError, CertiNextAuthError, CertiNextRateLimitError
 
 from ._log import get_logger
 
@@ -321,9 +321,9 @@ def classify(probe: Probe, session: CertiNextSession, ctx: dict[str, Any]) -> Pr
     - A pydantic ``ValidationError`` means a 2xx response whose body no
       longer matches our models — shape drift is a vendor signal, not a
       network failure → ``SERVER_BUG``.
-    - A token ``RuntimeError`` from :mod:`certinext.auth` carries no status
-      code; ``DENIED`` when its message names ``401``/``403``/``invalid_client``,
-      otherwise ``NETWORK`` (token endpoint unreachable or returned non-JSON).
+    - OAuth failures report their HTTP status and body-free summary. Status
+      401/403 or an invalid_client response maps to ``DENIED``, otherwise
+      ``NETWORK``. Legacy RuntimeError messages use their text markers.
     - ``KeyError``/``ValueError`` come from a 2xx response the client couldn't
       fully parse (e.g. an unexpected DCV method), so the endpoint *works* —
       classified ``PASS`` with a note.
@@ -371,6 +371,10 @@ def classify(probe: Probe, session: CertiNextSession, ctx: dict[str, Any]) -> Pr
         # changed the payload, not the network. Must precede ValueError below.
         return _finish(probe, start, Outcome.SERVER_BUG,
                        message=f"response shape drift: {exc}")
+    except CertiNextAuthError as exc:
+        denied = exc.status_code in (401, 403) or "invalid_client" in str(exc)
+        return _finish(probe, start, Outcome.DENIED if denied else Outcome.NETWORK,
+                       http_status=exc.status_code, message=exc.summary)
     except RuntimeError as exc:
         msg = str(exc)
         denied = any(marker in msg for marker in ("401", "403", "invalid_client"))

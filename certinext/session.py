@@ -77,8 +77,8 @@ class CertiNextSession:
             base_url: CertiNext API base URL. Defaults to the US production
                 endpoint, or the US sandbox endpoint when ``sandbox=True``.
                 Explicit values always take precedence over the ``sandbox`` flag.
-            token_url: OAuth 2.0 token endpoint URL. Defaults to match
-                ``base_url`` (production or sandbox).
+            token_url: OAuth 2.0 token endpoint URL. Defaults to
+                ``<resolved base_url>/oauth/token``.
             client_id: Your CertiNext account number (used as the OAuth client ID).
             client_secret: OAuth client secret generated in the CertiNext portal.
             scope: Optional OAuth scope string.
@@ -108,10 +108,10 @@ class CertiNextSession:
                 (``EINVAL``), or the path can't be stat'ed for a reason
                 other than not existing. See ADR 0034.
         """
-        from . import BASE_URL, SANDBOX_BASE_URL, SANDBOX_TOKEN_URL, TOKEN_URL
+        from . import BASE_URL, SANDBOX_BASE_URL
         self.sandbox = sandbox
         resolved_base = base_url or (SANDBOX_BASE_URL if sandbox else BASE_URL)
-        resolved_token = token_url or (SANDBOX_TOKEN_URL if sandbox else TOKEN_URL)
+        resolved_token = token_url or f"{resolved_base.rstrip('/')}/oauth/token"
         self._client = CertiNextClient(
             resolved_base, resolved_token, client_id, client_secret, scope,
             timeout=timeout, create_timeout=create_timeout, retry=retry,

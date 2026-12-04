@@ -21,6 +21,7 @@ idempotent (ADR 0020). Without a policy, which is the default, the client
 raises on the first failure as it always has.
 """
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -95,12 +96,12 @@ class RetryPolicy:
         """Validate the numbers.
 
         Raises:
-            ValueError: If ``attempts`` is below 1 or a delay is negative.
+            ValueError: If ``attempts`` is below 1 or a delay is negative or non-finite.
         """
         if self.attempts < 1:
             raise ValueError("attempts must be at least 1")
-        if self.delay < 0 or self.max_delay < 0:
-            raise ValueError("delays must not be negative")
+        if not all(math.isfinite(value) and value >= 0 for value in (self.delay, self.max_delay)):
+            raise ValueError("delays must be finite and non-negative")
 
     def wait_before_retry(self, exc: CertiNextAPIError, attempt: int) -> float | None:
         """Decide whether to retry after ``exc`` and how long to wait first.

@@ -64,9 +64,11 @@ def _check_path(path: str) -> None:
     Raises:
         ValueError: If the path has a forbidden character or segment.
     """
+    if not path.startswith("/"):
+        raise ValueError("API path must start with /")
     if _PATH_FORBIDDEN & set(path):
         raise ValueError(f"API path {path!r} contains one of ? # \\")
-    segments = path.split("/")[1:] if path.startswith("/") else path.split("/")
+    segments = path[1:].split("/")
     if any(seg in ("", ".", "..") for seg in segments):
         raise ValueError(f"API path {path!r} has an empty, '.' or '..' segment")
 
@@ -253,7 +255,7 @@ class CertiNextClient:
         }
 
     def _raise_api_error(self, resp: httpx.Response) -> None:
-        """Raise a typed CertiNextAPIError subclass if the response has a 4xx/5xx status.
+        """Raise a typed CertiNextAPIError subclass if the response has a non-2xx status.
 
         Parses the RFC 7807 ``application/problem+json`` body and raises the
         most specific exception type available:
@@ -269,13 +271,14 @@ class CertiNextClient:
             resp: The HTTP response to check.
 
         Raises:
-            CertiNextAPIError: On a 4xx/5xx response.
+            CertiNextAPIError: On a non-2xx response.
         """
-        if not resp.is_error:
+        if 200 <= resp.status_code < 300:
             return
         try:
-            body: dict[str, Any] | str = resp.json()
-        except Exception:
+            payload = resp.json()
+            body = payload if isinstance(payload, dict) else resp.text
+        except (ValueError, RecursionError):
             body = resp.text
 
         status = resp.status_code

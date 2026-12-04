@@ -84,7 +84,7 @@ def _load_capture_corpus() -> ModuleType:
 
 _cc = _load_capture_corpus()
 
-from certinext.exceptions import CertiNextAPIError  # noqa: E402  (path set up by capture_corpus)
+from certinext.exceptions import CertiNextAPIError, CertiNextAuthError  # noqa: E402  (path set up by capture_corpus)
 
 #: Envelope keys that carry a total count, in the order they are tried.
 _TOTAL_KEYS = ("totalResults", "totalElements", "totalRecords", "totalCount", "total", "count")
@@ -233,11 +233,9 @@ class Prober:
                 body = resp.json()
             except ValueError:
                 result.note = f"non-JSON body ({len(resp.content)} bytes)"
-        except CertiNextAPIError as exc:
-            result.status = exc.status_code
-            result.note = _short(str(exc))
-        except httpx.HTTPError as exc:
-            result.note = f"{type(exc).__name__}: {_short(str(exc))}"
+        except (CertiNextAPIError, CertiNextAuthError, httpx.HTTPError) as exc:
+            result.status = getattr(exc, "status_code", None)
+            result.note = _failure_note(exc)
         result.ms = int((time.monotonic() - start) * 1000)
         if body is not None:
             rows = find_rows(body)
@@ -305,8 +303,8 @@ class Prober:
         for page in range(1, 201):
             try:
                 resp = _cc.raw_get(self.client, path, {**base, page_key: page, size_key: size})
-            except (CertiNextAPIError, httpx.HTTPError) as exc:
-                stop = f"error on page {page}: {_short(str(exc))}"
+            except (CertiNextAPIError, CertiNextAuthError, httpx.HTTPError) as exc:
+                stop = f"error on page {page}: {_failure_note(exc)}"
                 result.status = getattr(exc, "status_code", None)
                 break
             result.status = resp.status_code
@@ -344,9 +342,9 @@ class Prober:
         for page in range(1, 201):
             try:
                 resp = _cc.raw_get(self.client, f"{V3}/orders", {"pageNumber": page, "pageSize": 100})
-            except (CertiNextAPIError, httpx.HTTPError) as exc:
+            except (CertiNextAPIError, CertiNextAuthError, httpx.HTTPError) as exc:
                 self.results.append(Result(label="v3 order details", path=f"{V3}/orders",
-                                           note=f"list failed on page {page}: {_short(str(exc))}"))
+                                           note=f"list failed on page {page}: {_failure_note(exc)}"))
                 return
             batch = [r for r in find_rows(resp.json()) or [] if isinstance(r, dict)]
             rows.extend(batch)
@@ -395,10 +393,11 @@ def shape(key: str, value: Any, depth: int = 0) -> str:
     return key
 
 
-def _short(text: str, limit: int = 120) -> str:
-    """Collapse whitespace and truncate an error message for the table."""
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+def _failure_note(exc: CertiNextAPIError | CertiNextAuthError | httpx.HTTPError) -> str:
+    """Describe a failed probe without copying response text or request URLs into its report."""
+    if isinstance(exc, (CertiNextAPIError, CertiNextAuthError)):
+        return f"{type(exc).__name__} (HTTP {exc.status_code})"
+    return type(exc).__name__
 
 
 def run(prober: Prober, *, audit_days: int, paging: bool, order_details: int = 0) -> None:

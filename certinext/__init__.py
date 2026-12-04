@@ -231,18 +231,8 @@ def session(
         if client_secret:
             raise ValueError("pass client_secret or client_secret_file, not both")
         client_secret = read_secret_file(client_secret_file)
-    resolved_base = base_url or (SANDBOX_BASE_URL if sandbox else BASE_URL)
-    if token_url:
-        resolved_token = token_url
-    elif base_url:
-        # Every CertiNext deployment serves its token at <base>/oauth/token;
-        # falling back to the production endpoint would send a custom host's
-        # credentials to the wrong deployment (R2b finding 7).
-        resolved_token = f"{base_url.rstrip('/')}/oauth/token"
-    else:
-        resolved_token = SANDBOX_TOKEN_URL if sandbox else TOKEN_URL
     return CertiNextSession(
-        resolved_base, resolved_token, client_id, client_secret, scope, sandbox,
+        base_url, token_url, client_id, client_secret, scope, sandbox,
         timeout=timeout, create_timeout=create_timeout, retry=retry,
         proxy=proxy, verify=verify,
     )

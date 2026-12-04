@@ -33,6 +33,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -205,7 +206,7 @@ class InspectionCache:
             download, ordered_by = data["download"], data["ordered_by"]
         except FileNotFoundError:
             return None
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
             log.debug("Ignoring unreadable cache entry", path=str(path), error=str(exc))
             return None
         if not (isinstance(download, dict) and isinstance(ordered_by, dict)):
@@ -264,7 +265,7 @@ class InspectionCache:
                 json.dump(entry, fh)
             _replace(tmp, path)
             tmp = None
-        except (OSError, TypeError, ValueError) as exc:
+        except (OSError, TypeError, ValueError, RecursionError) as exc:
             with self._lock:
                 first, self._write_failed = not self._write_failed, True
             if first:
@@ -296,20 +297,20 @@ class InspectionCache:
             if not self.directory.is_dir():
                 return 0
             for path in self.directory.iterdir():
-                if path.suffix == ".tmp":
+                if re.fullmatch(r"\.[0-9a-f]{64}\.[a-zA-Z0-9_-]+\.tmp", path.name):
                     with contextlib.suppress(OSError):
                         if time.time() - path.stat().st_mtime > _STALE_TEMP_SECONDS:
                             path.unlink()
                             removed += 1
                     continue
-                if path.suffix != ".json":
+                if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
                     continue
                 try:
                     fetched_at = dt.datetime.fromisoformat(
                         json.loads(path.read_text(encoding="utf-8"))["fetched_at"]
                     )
                     keep = fetched_at.tzinfo is not None and self._fresh(fetched_at)
-                except (OSError, ValueError, KeyError, TypeError):
+                except (OSError, ValueError, KeyError, TypeError, RecursionError):
                     keep = False
                 if not keep:
                     with contextlib.suppress(OSError):

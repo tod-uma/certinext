@@ -53,7 +53,7 @@ import structlog
 import certinext
 from certinext._config import ConfigError, connection_config
 from certinext._keyring import keyring_available, no_keyring_help
-from certinext.exceptions import CertiNextAPIError
+from certinext.exceptions import CertiNextAPIError, CertiNextAuthError
 from certinext.settings import CertiNextSettings
 
 from ._log import get_logger
@@ -898,6 +898,7 @@ def log_caught_exception(
     before it does any work unless a ``debug_log_path`` sidecar is configured
     (ADR 0011), which is what gets a traceback out of an unattended run.
 
+    OAuth failures use only their body-free summary at every log level.
     By default the visible line carries no traceback. Cron-fed logs must not
     dump one per iteration: a caller looping over domains or attempts would
     turn a single failure into N multi-KB stack dumps, and the originating
@@ -921,6 +922,10 @@ def log_caught_exception(
         **context: Extra structured fields (e.g. ``domain=...``) attached to
             both the concise line and the paired debug traceback.
     """
+    if isinstance(exc, CertiNextAuthError):
+        # The original traceback includes the full token response in its final line.
+        getattr(log, level)(event, **{**context, "error": exc.summary, "error_type": type(exc).__name__})
+        return
     fields: dict[str, Any] = {
         "error": str(exc),
         "error_type": type(exc).__name__,

@@ -48,6 +48,11 @@ class _FakeSession:
 
 @pytest.mark.parametrize(("args", "expected"), [
     pytest.param(
+        ["domains", "get", "--", "--sandbox"],
+        ["domains", "get", "--", "--sandbox"],
+        id="literal-after-end-of-options",
+    ),
+    pytest.param(
         ["domains", "get", "maine.edu", "--sandbox"],
         ["--sandbox", "domains", "get", "maine.edu"],
         id="sandbox-after-leaf-subcommand",

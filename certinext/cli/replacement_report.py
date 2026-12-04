@@ -35,9 +35,10 @@ from pydantic import ValidationError
 from rich.progress import Progress
 
 from certinext import replacement as rp
-from certinext._config import ConfigError, cache_dir, replacement_criteria
-from certinext._inspection_cache import DEFAULT_MAX_AGE, InspectionCache
+from certinext._config import ConfigError, replacement_criteria
+from certinext._inspection_cache import DEFAULT_MAX_AGE
 from certinext.cli._app import app
+from certinext.cli._certificate_cache import _build_cache, _resolve_cache
 from certinext.cli._shared import (
     _check_output,
     _open_output,
@@ -60,8 +61,6 @@ _TABLE_SANS = 3
 _DEFAULT_WORKERS = 4
 _MAX_WORKERS = 16
 
-# Subdirectory of the per-user cache dir; --cache-dir replaces both.
-_CACHE_SUBDIR = "replacement-inspect"
 _MAX_AGE_DAYS = DEFAULT_MAX_AGE.days
 
 # ADR 0019's original bound. Past it, a re-rooted chain may be served from a
@@ -126,38 +125,6 @@ def _criteria(
     if not criteria.active_signals():
         raise typer.BadParameter("every replacement signal is disabled or empty")
     return criteria
-
-
-def _resolve_cache(
-    inspect: bool, cache: bool | None, refresh: bool, directory: Path | None,
-    max_age_days: int | None = None,
-) -> bool:
-    """Resolve the shared opt-in download cache policy (ADR 0022)."""
-    from certinext.cli._certificate_cache import _resolve_cache as resolve
-
-    return resolve(inspect, cache, refresh, directory, max_age_days)
-
-
-def _build_cache(sess: Any, refresh: bool, directory: Path | None, max_age_days: int) -> InspectionCache:
-    """Create the inspection cache for this run.
-
-    Production and sandbox entries live in separate subdirectories, so one
-    can never answer for the other.
-
-    Args:
-        sess: The session (for :attr:`CertiNextSession.sandbox`).
-        refresh: Whether ``--refresh-cache`` was given.
-        directory: The ``--cache-dir`` value, or None for the default.
-        max_age_days: How old an entry may be and still be used; older
-            entries are also pruned.
-
-    Returns:
-        The cache.
-    """
-    from certinext.cli._certificate_cache import _build_cache as build
-
-    base = directory if directory is not None else cache_dir() / _CACHE_SUBDIR
-    return build(sess, refresh, base, max_age_days)
 
 
 def _warn_stale_chain(criteria: rp.ReplacementCriteria, max_age_days: int) -> None:

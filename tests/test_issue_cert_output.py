@@ -31,6 +31,7 @@ import io
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -523,6 +524,20 @@ def test_write_outputs_binary_and_pem_combine(
     assert der.read_bytes() == FAKE_DER
     assert cert.read_text() == LEAF + "\n"
     assert "-----BEGIN CERTIFICATE-----" not in capsys.readouterr().out
+
+
+def test_der_timeout_still_saves_requested_pem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed optional download cannot discard a PEM bundle already obtained."""
+    def timeout() -> bytes:
+        """Simulate a failed DER download."""
+        raise httpx.ReadTimeout("timeout")
+
+    der, pem = tmp_path / "cert.der", tmp_path / "cert.pem"
+    order = FakeOrder({})
+    monkeypatch.setattr(order, "download_certificate_der", timeout)
+    _write_outputs(order, _args(der_out=str(der), output=str(pem)), BUNDLE)  # type: ignore[arg-type]
+    assert pem.read_text().strip() == BUNDLE.strip()
+    assert not der.exists()
 
 
 def test_write_outputs_der_only_unwritable_path_is_fatal(tmp_path: Path) -> None:

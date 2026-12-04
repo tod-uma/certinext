@@ -162,6 +162,11 @@ class TestSessionFactory:
 class TestCertiNextSessionSandbox:
     """CertiNextSession.__init__ sandbox URL defaulting."""
 
+    def test_custom_base_selects_matching_token_endpoint(self) -> None:
+        """Direct construction uses the explicit deployment for OAuth even with sandbox set."""
+        sess = CertiNextSession(base_url="https://qa.example.invalid/", sandbox=True)
+        assert sess._client._auth.token_url == "https://qa.example.invalid/oauth/token"
+
     def test_sandbox_true_defaults_to_sandbox_base_url(self) -> None:
         """CertiNextSession(sandbox=True) uses sandbox base URL by default."""
         sess = CertiNextSession(client_id="acct", client_secret="secret", sandbox=True)

@@ -25,6 +25,7 @@ import csv
 import datetime as dt
 import io
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -1445,6 +1446,21 @@ def test_expired_entries_are_refetched_and_pruned(monkeypatch: pytest.MonkeyPatc
     assert _entries(tmp_path) == []
 
 
+def test_prune_leaves_unrelated_files(tmp_path: Path) -> None:
+    """Only cache-shaped entries and abandoned writer temp files are eligible."""
+    cache = rp.InspectionCache(tmp_path)
+    entry = cache._path("test-order", "123")
+    entry.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+    stale = tmp_path / f".{entry.stem}.abcdefgh.tmp"
+    unrelated = [tmp_path / "report.json", tmp_path / "work.tmp"]
+    for path in [stale, *unrelated]:
+        path.write_text("{}", encoding="utf-8")
+        os.utime(path, (1, 1))
+    assert cache.get("test-order", "123") is None
+    assert cache.prune() == 2
+    assert all(path.is_file() for path in unrelated)
+
+
 def test_refresh_ignores_entries_but_rewrites_them(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """--refresh-cache downloads everything again and stores the new copies."""
     sess, _ = _session(monkeypatch, _routes())
@@ -1619,7 +1635,7 @@ def run_cli(
         A ``run(argv, routes=None, config=None) -> (exit, stdout, stderr)`` callable.
     """
     monkeypatch.setattr(rp, "_utcnow", lambda: NOW)
-    monkeypatch.setattr("certinext.cli.replacement_report.cache_dir", lambda: tmp_path / "user-cache")
+    monkeypatch.setattr("certinext.cli._certificate_cache.cache_dir", lambda: tmp_path / "user-cache")
 
     def run(argv: list[str], routes: dict[str, Any] | None = None, config: str | None = None) -> tuple[int, str, str]:
         """Invoke the command.

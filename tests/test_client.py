@@ -126,6 +126,17 @@ class TestPost:
         assert result == {"domainId": "xyz"}
 
 
+@pytest.mark.parametrize(("status", "text"), [(302, ""), (404, "null"), (429, "[]"), (500, '"failure"')])
+def test_non_success_preserves_non_object_error_text(status: int, text: str) -> None:
+    """A terminal redirect or non-object error keeps the status and original text."""
+    client, transport = _make_client()
+    transport.get.return_value = httpx.Response(status, text=text)
+    with pytest.raises(CertiNextAPIError) as caught:
+        client.get("/test")
+    assert caught.value.status_code == status
+    assert caught.value.body == text
+
+
 class TestDelete:
     """CertiNextClient.delete handles responses with and without a body."""
 
@@ -311,6 +322,7 @@ class TestPathGuard:
     @pytest.mark.parametrize(
         "path",
         [
+            "missing-leading-slash",
             "/api/certinext/v2/domains/../organizations",
             "/api/certinext/v2/domains/./5",
             "/api/certinext/v2/domains//deactivate",

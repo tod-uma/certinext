@@ -704,7 +704,7 @@ def raw_get(client: CertiNextClient, path: str, params: dict[str, Any] | None = 
     the same typed errors as the public method on non-2xx.
     """
     resp = client._execute(
-        lambda: client._session.get(f"{client.base_url}{path}", headers=client._headers(), params=params)
+        lambda: client._session.get(client._url(path), headers=client._headers(), params=params)
     )
     client._raise_api_error(resp)
     return resp

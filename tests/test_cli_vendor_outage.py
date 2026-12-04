@@ -14,6 +14,7 @@ import pytest
 
 from certinext.cli import _vendor_failure
 from certinext.cli import main as cli_main
+from certinext.cli_support import log_caught_exception
 from certinext.exceptions import CertiNextAPIError, CertiNextAuthError
 from certinext.session import CertiNextSession
 
@@ -40,7 +41,7 @@ def run_report(
         ``token_post`` is the ``side_effect`` for ``httpx.post``.
     """
     monkeypatch.setenv("CERTINEXT_CONFIG", str(tmp_path / "config.toml"))
-    monkeypatch.setattr("certinext.cli.replacement_report.cache_dir", lambda: tmp_path / "cache")
+    monkeypatch.setattr("certinext.cli._certificate_cache.cache_dir", lambda: tmp_path / "cache")
     monkeypatch.setattr("certinext.auth.time.sleep", lambda _s: None)
 
     def run(token_post: Any) -> tuple[int, str, str]:
@@ -101,6 +102,15 @@ def test_vendor_failure_events(exc: Exception, event: str) -> None:
     """Each vendor-side failure maps to an event that says what to do."""
     result = _vendor_failure(exc)
     assert result is not None and result[0] == event
+
+
+def test_auth_body_stays_out_of_debug_logs() -> None:
+    """Even an explicitly requested traceback cannot include the raw token response."""
+    log = MagicMock()
+    exc = CertiNextAuthError("private token response", 502, "Bad Gateway")
+    log_caught_exception(log, "Token failed", exc, include_traceback=True)
+    log.error.assert_called_once_with("Token failed", error=exc.summary, error_type="CertiNextAuthError")
+    log.debug.assert_not_called()
 
 
 def test_client_errors_keep_their_traceback() -> None:
