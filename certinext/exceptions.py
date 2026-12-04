@@ -233,17 +233,23 @@ class CertiNextAuthError(RuntimeError):
     Attributes:
         status_code: The token endpoint's HTTP status.
         reason: Its reason phrase (e.g. ``"Bad Gateway"``).
+        body: The parsed JSON object or the raw response text, if supplied.
+            Scrub it before logging because the endpoint may echo request details.
     """
 
-    def __init__(self, message: str, status_code: int, reason: str = "") -> None:
+    def __init__(
+        self, message: str, status_code: int, reason: str = "", *, body: dict[str, Any] | str | None = None
+    ) -> None:
         """
         Args:
             message: The full error message.
             status_code: The HTTP status the token endpoint returned.
             reason: The HTTP reason phrase.
+            body: The token endpoint's response body.
         """
         self.status_code = status_code
         self.reason = reason
+        self.body = body
         super().__init__(message)
 
     @property

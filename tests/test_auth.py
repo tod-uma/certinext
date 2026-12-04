@@ -121,33 +121,41 @@ class TestGetToken:
 class TestFetchTokenErrors:
     """OAuth2ClientCredentials surfaces clear errors on failed token requests."""
 
-    def test_raises_on_http_error(self) -> None:
-        """get_token raises RuntimeError when the token endpoint returns a non-2xx status."""
+    @pytest.mark.parametrize(("text", "expected"), [
+        ('{"error": "invalid_client"}', {"error": "invalid_client"}),
+        ("<html>Unauthorized</html>", "<html>Unauthorized</html>"),
+        ('["denied"]', '["denied"]'),
+        ("null", "null"),
+        ("", ""),
+    ])
+    def test_raises_on_http_error(self, text: str, expected: dict[str, str] | str) -> None:
+        """A 401 exposes JSON objects as dicts and preserves other bodies verbatim."""
         auth = _make_auth()
-        bad_resp = MagicMock()
-        bad_resp.is_success = False
-        bad_resp.status_code = 401
-        bad_resp.reason_phrase = "Unauthorized"
-        bad_resp.url = "https://us-api.certinext.io/oauth/token"
-        bad_resp.text = '{"error": "invalid_client"}'
+        bad_resp = httpx.Response(401, text=text, request=httpx.Request("POST", auth.token_url))
 
         with patch("certinext.auth.httpx.post", return_value=bad_resp):
-            with pytest.raises(RuntimeError, match="401"):
+            with pytest.raises(CertiNextAuthError) as info:
                 auth.get_token()
+        assert info.value.body == expected
+        assert info.value.summary == "token request: 401 Unauthorized"
+        assert str(info.value) == f"Token request failed: 401 Unauthorized\nURL: {auth.token_url}\nBody: {text!r}"
 
     def test_raises_on_non_json_response(self) -> None:
         """get_token raises RuntimeError when the response body is not valid JSON."""
         auth = _make_auth()
-        bad_resp = MagicMock()
-        bad_resp.is_success = True
-        bad_resp.status_code = 200
-        bad_resp.url = "https://us-api.certinext.io/oauth/token"
-        bad_resp.text = "<html>Service Unavailable</html>"
-        bad_resp.json.side_effect = ValueError("No JSON")
+        text = "<html>Service Unavailable</html>"
+        bad_resp = httpx.Response(200, text=text, request=httpx.Request("POST", auth.token_url))
 
         with patch("certinext.auth.httpx.post", return_value=bad_resp):
-            with pytest.raises(RuntimeError, match="non-JSON"):
+            with pytest.raises(CertiNextAuthError) as info:
                 auth.get_token()
+        assert info.value.body == text
+        expected = f"Token endpoint returned non-JSON (status 200)\nURL: {auth.token_url}\nBody: {text!r}"
+        assert str(info.value) == expected
+
+    def test_body_defaults_to_none(self) -> None:
+        """Callers can construct an auth error without a response body."""
+        assert CertiNextAuthError("token failed", 401, "Unauthorized").body is None
 
 
 def _status_response(status: int, reason: str) -> MagicMock:

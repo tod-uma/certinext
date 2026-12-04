@@ -175,12 +175,17 @@ class OAuth2ClientCredentials:
 
         resp = self._post_with_retry(data)
         if not resp.is_success:
+            try:
+                error_payload = resp.json()
+            except (ValueError, RecursionError):
+                error_payload = None
             raise CertiNextAuthError(
                 f"Token request failed: {resp.status_code} {resp.reason_phrase}\n"
                 f"URL: {resp.url}\n"
                 f"Body: {resp.text!r}",
                 resp.status_code,
                 resp.reason_phrase,
+                body=error_payload if isinstance(error_payload, dict) else resp.text,
             )
         try:
             payload = resp.json()
@@ -191,6 +196,7 @@ class OAuth2ClientCredentials:
                 f"Body: {resp.text!r}",
                 resp.status_code,
                 resp.reason_phrase,
+                body=resp.text,
             ) from exc
         self._access_token = payload["access_token"]
         self._expires_at = time.monotonic() + payload.get("expires_in", 3600)
