@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 import threading
 import time
 from typing import Literal, Optional
@@ -198,8 +199,37 @@ class OAuth2ClientCredentials:
                 resp.reason_phrase,
                 body=resp.text,
             ) from exc
+        if (
+            not isinstance(payload, dict)
+            or not isinstance(payload.get("access_token"), str)
+            or not payload["access_token"]
+        ):
+            raise CertiNextAuthError(
+                f"Token endpoint returned invalid token payload (status {resp.status_code})\n"
+                f"URL: {resp.url}\nBody: {resp.text!r}",
+                resp.status_code,
+                resp.reason_phrase,
+                body=payload if isinstance(payload, dict) else resp.text,
+            )
+        expires_in = payload.get("expires_in", 3600)
+        try:
+            valid_expiry = (
+                not isinstance(expires_in, bool)
+                and isinstance(expires_in, (int, float))
+                and math.isfinite(float(expires_in))
+            )
+        except OverflowError:
+            valid_expiry = False
+        if not valid_expiry:
+            raise CertiNextAuthError(
+                f"Token endpoint returned invalid expires_in (status {resp.status_code})\n"
+                f"URL: {resp.url}\nBody: {resp.text!r}",
+                resp.status_code,
+                resp.reason_phrase,
+                body=payload,
+            )
         self._access_token = payload["access_token"]
-        self._expires_at = time.monotonic() + payload.get("expires_in", 3600)
+        self._expires_at = time.monotonic() + expires_in
 
     def _post_with_retry(self, data: dict[str, str]) -> httpx.Response:
         """POST the token request, retrying transient failures.

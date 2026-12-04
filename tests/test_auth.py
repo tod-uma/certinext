@@ -156,17 +156,53 @@ class TestFetchTokenErrors:
     def test_body_defaults_to_none(self) -> None:
         """Callers can construct an auth error without a response body."""
         assert CertiNextAuthError("token failed", 401, "Unauthorized").body is None
+        assert CertiNextAuthError("token failed", 502).summary == "token request: 502"
+        assert CertiNextAuthError("token failed", 401, body={"error": "invalid_client"}).body == {
+            "error": "invalid_client"
+        }
+        with pytest.raises(TypeError):
+            CertiNextAuthError("token failed", 401, "Unauthorized", "body")  # type: ignore[call-arg]
+
+    @pytest.mark.parametrize(("text", "expected"), [
+        ("null", "null"),
+        ('["token"]', '["token"]'),
+        ('{"error":"invalid_client"}', {"error": "invalid_client"}),
+        ('{"access_token":""}', {"access_token": ""}),
+        ('{"access_token":"tok","expires_in":null}', {"access_token": "tok", "expires_in": None}),
+        ('{"access_token":"tok","expires_in":"3600"}', {"access_token": "tok", "expires_in": "3600"}),
+    ])
+    def test_invalid_success_payload_is_cached(self, text: str, expected: dict[str, object] | str) -> None:
+        """Invalid successful responses retain their body and enter failure holdoff."""
+        auth = _make_auth()
+        resp = httpx.Response(200, text=text, request=httpx.Request("POST", auth.token_url))
+        with patch("certinext.auth.httpx.post", return_value=resp) as post:
+            with pytest.raises(CertiNextAuthError) as first:
+                auth.get_token()
+            with pytest.raises(CertiNextAuthError) as second:
+                auth.get_token()
+        assert first.value.body == expected
+        assert second.value is first.value
+        assert auth._access_token is None
+        post.assert_called_once()
+
+    def test_deeply_nested_error_body_is_preserved(self) -> None:
+        """A JSON parser recursion failure still exposes the raw error response."""
+        auth = _make_auth()
+        text = "[" * 2000 + "]" * 2000
+        resp = httpx.Response(401, text=text, request=httpx.Request("POST", auth.token_url))
+        with patch("certinext.auth.httpx.post", return_value=resp):
+            with pytest.raises(CertiNextAuthError) as info:
+                auth.get_token()
+        assert info.value.body == text
 
 
-def _status_response(status: int, reason: str) -> MagicMock:
-    """Return a mock non-2xx token response with an HTML body (a gateway error page)."""
-    resp = MagicMock()
-    resp.is_success = False
-    resp.status_code = status
-    resp.reason_phrase = reason
-    resp.url = "https://us-api.certinext.io/oauth/token"
-    resp.text = "<html><center><h1>502 Bad Gateway</h1></center></html>"
-    return resp
+def _status_response(status: int, _reason: str) -> httpx.Response:
+    """Return a real non-2xx response with an HTML gateway error body."""
+    return httpx.Response(
+        status,
+        text="<html><center><h1>502 Bad Gateway</h1></center></html>",
+        request=httpx.Request("POST", "https://us-api.certinext.io/oauth/token"),
+    )
 
 
 class TestTokenRetry:
@@ -192,6 +228,7 @@ class TestTokenRetry:
         assert isinstance(info.value, RuntimeError)
         assert (info.value.status_code, info.value.transient) == (503, True)
         assert info.value.summary == "token request: 503 Service Unavailable"
+        assert info.value.body == "<html><center><h1>502 Bad Gateway</h1></center></html>"
         assert mock_post.call_count == 3
         assert [c.args[0] for c in sleep.call_args_list] == [2.0, 5.0]
 
@@ -225,10 +262,12 @@ class TestTokenRetry:
         auth = _make_auth()
         with patch("certinext.auth.httpx.post", return_value=_status_response(401, "Unauthorized")) \
                 as mock_post:
-            with pytest.raises(CertiNextAuthError):
+            with pytest.raises(CertiNextAuthError) as first:
                 auth.get_token()
-            with pytest.raises(CertiNextAuthError):
+            with pytest.raises(CertiNextAuthError) as second:
                 auth.get_token()
+        assert second.value is first.value
+        assert second.value.body == "<html><center><h1>502 Bad Gateway</h1></center></html>"
         assert mock_post.call_count == 1
 
         monkeypatch.setattr("certinext.auth._FAILURE_HOLDOFF", 0.0)

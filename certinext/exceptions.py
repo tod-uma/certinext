@@ -234,7 +234,8 @@ class CertiNextAuthError(RuntimeError):
         status_code: The token endpoint's HTTP status.
         reason: Its reason phrase (e.g. ``"Bad Gateway"``).
         body: The parsed JSON object or the raw response text, if supplied.
-            Scrub it before logging because the endpoint may echo request details.
+            Scrub a copy before logging because the endpoint may echo request
+            details. A cached failure shares this exception with other callers.
     """
 
     def __init__(
