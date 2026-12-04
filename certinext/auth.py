@@ -114,8 +114,8 @@ class OAuth2ClientCredentials:
             A current OAuth access token string.
 
         Raises:
-            CertiNextAuthError: If the token endpoint returns an error or a
-                non-JSON response (a :exc:`RuntimeError` subclass).
+            CertiNextAuthError: If the token endpoint returns an HTTP error, non-JSON body,
+                or invalid token payload (a :exc:`RuntimeError` subclass).
             httpx.TransportError: If the token endpoint cannot be reached.
         """
         # One lock around check-and-fetch: threads sharing a session (parallel
@@ -157,8 +157,8 @@ class OAuth2ClientCredentials:
         at once: retrying cannot fix them.
 
         Raises:
-            CertiNextAuthError: On a non-2xx response (after any retries) or a
-                non-JSON body. A :exc:`RuntimeError` subclass. The message
+            CertiNextAuthError: On a non-2xx response (after any retries) or for a
+                non-JSON body or invalid token payload. A :exc:`RuntimeError` subclass. The message
                 carries the HTTP status code and raw body (e.g.
                 ``invalid_client``) — the healthcheck classifies auth failures
                 by string-matching these markers, so change them only together
@@ -190,7 +190,7 @@ class OAuth2ClientCredentials:
             )
         try:
             payload = resp.json()
-        except Exception as exc:
+        except (ValueError, RecursionError) as exc:
             raise CertiNextAuthError(
                 f"Token endpoint returned non-JSON (status {resp.status_code})\n"
                 f"URL: {resp.url}\n"
@@ -216,6 +216,7 @@ class OAuth2ClientCredentials:
             valid_expiry = (
                 not isinstance(expires_in, bool)
                 and isinstance(expires_in, (int, float))
+                and expires_in > 0
                 and math.isfinite(float(expires_in))
             )
         except OverflowError:

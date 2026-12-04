@@ -14,6 +14,8 @@
 
 """Tests for certinext.auth.OAuth2ClientCredentials."""
 
+import math
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -76,6 +78,23 @@ class TestGetToken:
             auth._expires_at = time.monotonic() + 30
             auth.get_token()
         assert mock_post.call_count == 2
+
+    @pytest.mark.parametrize(("lifetime", "expected"), [
+        ({}, 3600.0),
+        ({"expires_in": 3600.5}, 3600.5),
+        ({"expires_in": 30}, 30.0),
+        ({"expires_in": sys.float_info.max}, sys.float_info.max),
+    ])
+    def test_token_lifetime(self, lifetime: dict[str, float], expected: float) -> None:
+        """Missing and positive numeric lifetimes set the expected deadline."""
+        auth = _make_auth()
+        resp = httpx.Response(200, json={"access_token": "tok", **lifetime})
+        with (
+            patch("certinext.auth.httpx.post", return_value=resp),
+            patch("certinext.auth.time.monotonic", return_value=10),
+        ):
+            assert auth.get_token() == "tok"
+        assert auth._expires_at == 10 + expected
 
     def test_sends_correct_form_fields(self) -> None:
         """get_token POSTs the expected client_credentials form fields."""
@@ -167,6 +186,9 @@ class TestFetchTokenErrors:
         ("null", "null"),
         ('["token"]', '["token"]'),
         ('{"error":"invalid_client"}', {"error": "invalid_client"}),
+        ('{"access_token":null}', {"access_token": None}),
+        ('{"access_token":123}', {"access_token": 123}),
+        ('{"access_token":["tok"]}', {"access_token": ["tok"]}),
         ('{"access_token":""}', {"access_token": ""}),
         ('{"access_token":"tok","expires_in":null}', {"access_token": "tok", "expires_in": None}),
         ('{"access_token":"tok","expires_in":"3600"}', {"access_token": "tok", "expires_in": "3600"}),
@@ -185,11 +207,46 @@ class TestFetchTokenErrors:
         assert auth._access_token is None
         post.assert_called_once()
 
-    def test_deeply_nested_error_body_is_preserved(self) -> None:
+    @pytest.mark.parametrize("literal", ["true", "false", "0", "-10", "9" * 400, "NaN", "Infinity", "-Infinity"])
+    def test_invalid_lifetime_on_refresh(self, literal: str) -> None:
+        """Invalid lifetimes preserve the previous cache and share the refresh failure."""
+        auth = _make_auth()
+        text = '{"access_token":"replacement","expires_in":' + literal + '}'
+        resp = httpx.Response(200, text=text, request=httpx.Request("POST", auth.token_url))
+        with patch("certinext.auth.httpx.post", side_effect=[_mock_token_response("original", 30), resp]) as post:
+            assert auth.get_token() == "original"
+            deadline = auth._expires_at
+            with pytest.raises(CertiNextAuthError, match="invalid expires_in") as first:
+                auth.get_token()
+            with pytest.raises(CertiNextAuthError) as second:
+                auth.get_token()
+        assert second.value is first.value
+        assert first.value.summary == "token request: 200 OK"
+        body = first.value.body
+        assert isinstance(body, dict) and body["access_token"] == "replacement"
+        if literal == "NaN":
+            assert math.isnan(body["expires_in"])
+        else:
+            assert body == resp.json()
+        assert (auth._access_token, auth._expires_at) == ("original", deadline)
+        assert post.call_count == 2
+
+    def test_parser_memory_error_propagates(self) -> None:
+        """A local parser failure leaves the next token fetch free to retry."""
+        auth = _make_auth()
+        resp = _mock_token_response()
+        resp.json.side_effect = MemoryError
+        with patch("certinext.auth.httpx.post", side_effect=[resp, _mock_token_response("ok")]):
+            with pytest.raises(MemoryError):
+                auth.get_token()
+            assert auth.get_token() == "ok"
+
+    @pytest.mark.parametrize("status", [200, 401])
+    def test_deeply_nested_error_body_is_preserved(self, status: int) -> None:
         """A JSON parser recursion failure still exposes the raw error response."""
         auth = _make_auth()
         text = "[" * 2000 + "]" * 2000
-        resp = httpx.Response(401, text=text, request=httpx.Request("POST", auth.token_url))
+        resp = httpx.Response(status, text=text, request=httpx.Request("POST", auth.token_url))
         with patch("certinext.auth.httpx.post", return_value=resp):
             with pytest.raises(CertiNextAuthError) as info:
                 auth.get_token()
