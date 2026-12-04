@@ -14,6 +14,7 @@
 
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -47,7 +48,17 @@ log = get_logger(__name__)
 TimeoutSpec = httpx.Timeout | float
 """A timeout setting: an :class:`httpx.Timeout`, or seconds applied to every phase."""
 
-_PATH_FORBIDDEN = frozenset("?#\\")
+_PATH_FORBIDDEN = frozenset("?#\\%;")
+
+
+def _validate_endpoint(url: str, name: str) -> str:
+    """Require an absolute HTTPS endpoint without query or fragment."""
+    if url != url.strip() or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError(f"{name} contains whitespace or a control character")
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
+        raise ValueError(f"{name} must be an absolute HTTPS URL without query or fragment")
+    return url
 
 
 def _check_path(path: str) -> None:
@@ -62,12 +73,13 @@ def _check_path(path: str) -> None:
         path: API path relative to ``base_url``.
 
     Raises:
-        ValueError: If the path has a forbidden character or segment.
+        ValueError: If the path has a forbidden character or segment, including
+            encoded or matrix delimiters and control characters.
     """
     if not path.startswith("/"):
         raise ValueError("API path must start with /")
-    if _PATH_FORBIDDEN & set(path):
-        raise ValueError(f"API path {path!r} contains one of ? # \\")
+    if _PATH_FORBIDDEN & set(path) or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in path):
+        raise ValueError(f"API path {path!r} contains a forbidden URL character")
     segments = path[1:].split("/")
     if any(seg in ("", ".", "..") for seg in segments):
         raise ValueError(f"API path {path!r} has an empty, '.' or '..' segment")
@@ -87,12 +99,17 @@ def path_segment(value: object) -> str:
         ``str(value)``.
 
     Raises:
-        ValueError: If the value is empty, ``.`` or ``..``, or contains
-            ``/``, ``?``, ``#`` or ``\\``.
+        ValueError: If the value is empty, ``.`` or ``..``, or contains a URL
+            delimiter, percent escape, whitespace or control character.
     """
     text = str(value)
-    if text in ("", ".", "..") or "/" in text or _PATH_FORBIDDEN & set(text):
-        raise ValueError(f"{text!r} is not a valid id: it must be one path segment without / ? # \\")
+    if (
+        text in ("", ".", "..")
+        or "/" in text
+        or _PATH_FORBIDDEN & set(text)
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in text)
+    ):
+        raise ValueError(f"{text!r} is not a valid id: it must be one opaque path segment")
     return text
 
 
@@ -130,7 +147,9 @@ def _log_response(resp: httpx.Response) -> None:
         method, path = request.method, request.url.path
     log.debug(
         "CertiNext API response",
-        method=method, path=path, status=resp.status_code,
+        method=method,
+        path=path,
+        status=resp.status_code,
         vendor_correlation_id=_vendor_correlation_id(resp),
     )
 
@@ -230,21 +249,42 @@ class CertiNextClient:
                 (``EINVAL``), or the path can't be stat'ed for a reason
                 other than not existing. See ADR 0034.
         """
-        self.base_url = base_url.rstrip("/")
+        self.base_url = _validate_endpoint(base_url, "base_url").rstrip("/")
+        _validate_endpoint(token_url, "token_url")
         # Resolved once, so a missing SSL_CERT_FILE warns once per client and
         # the token request trusts exactly what the API requests trust.
         resolved_verify = resolve_verify(verify)
         self._auth = OAuth2ClientCredentials(
-            token_url, client_id, client_secret, scope, verify=resolved_verify, proxy=proxy,
+            token_url,
+            client_id,
+            client_secret,
+            scope,
+            verify=resolved_verify,
+            proxy=proxy,
         )
         self.timeout = _as_timeout(timeout, _TIMEOUT)
         self.create_timeout = _as_timeout(create_timeout, _CREATE_TIMEOUT)
         self.retry = retry
-        # follow_redirects matches the requests.Session default this client
-        # was originally built on; httpx does not follow redirects by default.
+        # Do not allow a server response to change the destination of an
+        # authenticated request without the caller selecting that route.
         self._session = httpx.Client(
-            timeout=self.timeout, follow_redirects=True, verify=resolved_verify, proxy=proxy,
+            timeout=self.timeout,
+            follow_redirects=False,
+            verify=resolved_verify,
+            proxy=proxy,
         )
+
+    def close(self) -> None:
+        """Release the HTTP connection pool owned by this client."""
+        self._session.close()
+
+    def __enter__(self) -> "CertiNextClient":
+        """Return this client for a managed lifetime."""
+        return self
+
+    def __exit__(self, _exc_type: object, _exc_value: object, _traceback: object) -> None:
+        """Close the HTTP connection pool when leaving a managed lifetime."""
+        self.close()
 
     def _headers(self) -> dict[str, str]:
         """Build request headers with a fresh bearer token."""
@@ -350,7 +390,10 @@ class CertiNextClient:
                     raise
                 log.warning(
                     "CertiNext read failed; retrying",
-                    status=exc.status_code, attempt=attempt, attempts=policy.attempts, wait_seconds=wait,
+                    status=exc.status_code,
+                    attempt=attempt,
+                    attempts=policy.attempts,
+                    wait_seconds=wait,
                     vendor_correlation_id=exc.vendor_correlation_id,
                 )
                 policy.sleep(wait)
@@ -404,9 +447,7 @@ class CertiNextClient:
         Raises:
             CertiNextAPIError: On a non-2xx response.
         """
-        resp = self._execute(
-            lambda: self._session.get(self._url(path), headers=self._headers(), params=params)
-        )
+        resp = self._execute(lambda: self._session.get(self._url(path), headers=self._headers(), params=params))
         self._raise_api_error(resp)
         return cast(dict[str, Any], resp.json())
 
@@ -429,6 +470,7 @@ class CertiNextClient:
         Raises:
             CertiNextAPIError: On a non-2xx response. Provides ``.status_code`` and ``.body``.
         """
+
         def _req() -> httpx.Response:
             headers = self._headers()
             headers["Accept"] = accept
@@ -439,6 +481,7 @@ class CertiNextClient:
             resp = self._execute(_req)
             self._raise_api_error(resp)
             return resp.content
+
         return self._retrying(_once)
 
     def post(
@@ -446,7 +489,7 @@ class CertiNextClient:
         path: str,
         json: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
-        timeout: httpx.Timeout | None = None,
+        timeout: TimeoutSpec | None = None,
     ) -> dict[str, Any]:
         """Send a POST request with an optional JSON body and return the parsed response.
 
@@ -472,6 +515,7 @@ class CertiNextClient:
             if extra_headers:
                 headers.update(extra_headers)
             return self._session.post(self._url(path), headers=headers, json=json, **kwargs)
+
         resp = self._execute(_req)
         self._raise_api_error(resp)
         return cast(dict[str, Any], resp.json() if resp.content else {})
@@ -495,11 +539,13 @@ class CertiNextClient:
         Raises:
             CertiNextAPIError: On a non-2xx response. Provides ``.status_code`` and ``.body``.
         """
+
         def _req() -> httpx.Response:
             headers = self._headers()
             if extra_headers:
                 headers.update(extra_headers)
             return self._session.put(self._url(path), headers=headers, json=json)
+
         resp = self._execute(_req)
         self._raise_api_error(resp)
         return cast(dict[str, Any], resp.json() if resp.content else {})
@@ -517,9 +563,7 @@ class CertiNextClient:
         Raises:
             CertiNextAPIError: On a non-2xx response. Provides ``.status_code`` and ``.body``.
         """
-        resp = self._execute(
-            lambda: self._session.patch(self._url(path), headers=self._headers(), json=json)
-        )
+        resp = self._execute(lambda: self._session.patch(self._url(path), headers=self._headers(), json=json))
         self._raise_api_error(resp)
         return cast(dict[str, Any], resp.json() if resp.content else {})
 
@@ -535,8 +579,6 @@ class CertiNextClient:
         Raises:
             CertiNextAPIError: On a non-2xx response. Provides ``.status_code`` and ``.body``.
         """
-        resp = self._execute(
-            lambda: self._session.delete(self._url(path), headers=self._headers())
-        )
+        resp = self._execute(lambda: self._session.delete(self._url(path), headers=self._headers()))
         self._raise_api_error(resp)
         return resp.json() if resp.content else None

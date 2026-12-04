@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 import threading
@@ -60,6 +61,9 @@ _ENTRY_VERSION = 1
 # Leftover temp files (a crash mid-write) older than this are pruned. Younger
 # ones may belong to a concurrent run.
 _STALE_TEMP_SECONDS = 3600
+
+# A corrupt entry must not consume unbounded memory during a report.
+_MAX_ENTRY_BYTES = 16 * 1024 * 1024
 
 # Windows refuses os.replace onto a file another writer is replacing at that
 # moment (WinError 5). Rare (one key per certificate per run), so retry briefly.
@@ -195,8 +199,11 @@ class InspectionCache:
         """
         if self.refresh:
             return None
-        path = self._path(order_number, serial)
         try:
+            path = self._path(order_number, serial)
+            entry_stat = path.lstat()
+            if not stat.S_ISREG(entry_stat.st_mode) or entry_stat.st_size > _MAX_ENTRY_BYTES:
+                return None
             data = json.loads(path.read_text(encoding="utf-8"))
             if data.get("version") != _ENTRY_VERSION:
                 return None
@@ -204,34 +211,40 @@ class InspectionCache:
                 return None
             fetched_at = dt.datetime.fromisoformat(data["fetched_at"])
             download, ordered_by = data["download"], data["ordered_by"]
+            fresh = fetched_at.tzinfo is not None and self._fresh(fetched_at)
         except FileNotFoundError:
             return None
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
-            log.debug("Ignoring unreadable cache entry", path=str(path), error=str(exc))
+            log.debug("Ignoring unreadable cache entry", path=str(self.directory), error=str(exc))
             return None
         if not (isinstance(download, dict) and isinstance(ordered_by, dict)):
             return None
-        if fetched_at.tzinfo is None or not self._fresh(fetched_at):
+        if not fresh:
             return None
         return CachedInspection(download=download, ordered_by=ordered_by, fetched_at=fetched_at)
 
     def _ensure_dir(self) -> None:
-        """Create the cache directory, private to the user on POSIX.
+        """Create a private cache directory without changing an existing one.
 
         Raises:
             OSError: If it cannot be created.
         """
         if self._dir_ready:
             return
-        self.directory.mkdir(parents=True, exist_ok=True)
-        if sys.platform != "win32":
-            # mkdir's mode is masked by umask and skips existing parents.
-            self.directory.chmod(0o700)
+        if self.directory.is_symlink():
+            raise OSError("Cache directory must not be a symlink")
+        try:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+        except FileExistsError:
+            if not self.directory.is_dir() or self.directory.is_symlink():
+                raise OSError("Cache directory must be a regular directory")
+        else:
+            if sys.platform != "win32":
+                # A restrictive umask may remove owner permissions.
+                self.directory.chmod(0o700)
         self._dir_ready = True
 
-    def put(
-        self, order_number: str, serial: str, download: dict[str, Any], ordered_by: dict[str, Any]
-    ) -> None:
+    def put(self, order_number: str, serial: str, download: dict[str, Any], ordered_by: dict[str, Any]) -> None:
         """Store one certificate's download, replacing any older entry.
 
         Never raises: a failure is logged (once per run) and skipped, since
@@ -243,23 +256,27 @@ class InspectionCache:
             download: The raw download payload.
             ordered_by: ``{"name": ..., "email": ...}`` from the order detail.
         """
-        entry = {
-            "version": _ENTRY_VERSION,
-            "fetched_at": self._clock().isoformat(),
-            "order_number": order_number,
-            "serial": serial,
-            "download": download,
-            "ordered_by": ordered_by,
-        }
-        path = self._path(order_number, serial)
         tmp: str | None = None
         try:
+            entry = {
+                "version": _ENTRY_VERSION,
+                "fetched_at": self._clock().isoformat(),
+                "order_number": order_number,
+                "serial": serial,
+                "download": download,
+                "ordered_by": ordered_by,
+            }
+            path = self._path(order_number, serial)
             with self._lock:
                 self._ensure_dir()
             # NamedTemporaryFile creates the file 0600 on POSIX.
             with tempfile.NamedTemporaryFile(
-                "w", encoding="utf-8", dir=self.directory, prefix=f".{path.stem}.",
-                suffix=".tmp", delete=False,
+                "w",
+                encoding="utf-8",
+                dir=self.directory,
+                prefix=f".{path.stem}.",
+                suffix=".tmp",
+                delete=False,
             ) as fh:
                 tmp = fh.name
                 json.dump(entry, fh)
@@ -271,7 +288,8 @@ class InspectionCache:
             if first:
                 log.warning(
                     "Cannot write inspection cache; continuing without saving",
-                    path=str(self.directory), error=str(exc),
+                    path=str(self.directory),
+                    error=str(exc),
                 )
             return
         finally:
@@ -299,18 +317,23 @@ class InspectionCache:
             for path in self.directory.iterdir():
                 if re.fullmatch(r"\.[0-9a-f]{64}\.[a-zA-Z0-9_-]+\.tmp", path.name):
                     with contextlib.suppress(OSError):
-                        if time.time() - path.stat().st_mtime > _STALE_TEMP_SECONDS:
+                        if self._clock().timestamp() - path.lstat().st_mtime > _STALE_TEMP_SECONDS:
                             path.unlink()
                             removed += 1
                     continue
                 if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
                     continue
                 try:
-                    fetched_at = dt.datetime.fromisoformat(
-                        json.loads(path.read_text(encoding="utf-8"))["fetched_at"]
-                    )
+                    entry_stat = path.lstat()
+                    if not stat.S_ISREG(entry_stat.st_mode):
+                        continue
+                    if entry_stat.st_size > _MAX_ENTRY_BYTES:
+                        continue
+                    fetched_at = dt.datetime.fromisoformat(json.loads(path.read_text(encoding="utf-8"))["fetched_at"])
                     keep = fetched_at.tzinfo is not None and self._fresh(fetched_at)
-                except (OSError, ValueError, KeyError, TypeError, RecursionError):
+                except (PermissionError, OSError):
+                    continue
+                except (ValueError, KeyError, TypeError, RecursionError):
                     keep = False
                 if not keep:
                     with contextlib.suppress(OSError):
@@ -318,6 +341,8 @@ class InspectionCache:
                         removed += 1
         except OSError as exc:
             log.warning(
-                "Cannot prune inspection cache; continuing", path=str(self.directory), error=str(exc),
+                "Cannot prune inspection cache; continuing",
+                path=str(self.directory),
+                error=str(exc),
             )
         return removed

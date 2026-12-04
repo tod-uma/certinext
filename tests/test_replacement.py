@@ -1461,6 +1461,27 @@ def test_prune_leaves_unrelated_files(tmp_path: Path) -> None:
     assert all(path.is_file() for path in unrelated)
 
 
+def test_cache_unencodable_key_is_nonfatal(tmp_path: Path) -> None:
+    """Invalid Unicode in an external order identifier must not interrupt reporting."""
+    cache = rp.InspectionCache(tmp_path)
+    assert cache.get("\ud800", "serial") is None
+    cache.put("\ud800", "serial", {}, {})
+    assert cache.writes == 0
+
+
+def test_cache_does_not_chmod_existing_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Writing a cache entry must not alter an existing shared directory."""
+    cache = rp.InspectionCache(tmp_path)
+
+    def refuse_chmod(_path: Path, _mode: int) -> None:
+        """Fail if cache setup changes permissions on the supplied directory."""
+        raise AssertionError("changed existing directory permissions")
+
+    monkeypatch.setattr(tmp_path.__class__, "chmod", refuse_chmod)
+    cache.put("order", "serial", {}, {})
+    assert cache.writes == 1
+
+
 def test_refresh_ignores_entries_but_rewrites_them(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """--refresh-cache downloads everything again and stores the new copies."""
     sess, _ = _session(monkeypatch, _routes())
