@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import math
 import threading
 import time
@@ -42,6 +43,28 @@ _TOKEN_RETRY_DELAYS = (2.0, 5.0)
 #: trying again. Parallel workers queued on the lock then fail together in
 #: seconds rather than each running the full retry sequence in turn.
 _FAILURE_HOLDOFF = 10.0
+
+#: Token-response fields that carry a credential. A successful (2xx) response
+#: rejected for another reason, such as an invalid ``expires_in``, can still
+#: hold a live token, so these are redacted from the error's message and body.
+_TOKEN_FIELDS = frozenset({"access_token", "refresh_token", "id_token"})
+
+
+def _redact_tokens(payload: dict[str, object]) -> dict[str, object]:
+    """Return a copy of a token response with its credential fields redacted.
+
+    Args:
+        payload: The parsed token-endpoint response object.
+
+    Returns:
+        A shallow copy in which every :data:`_TOKEN_FIELDS` value is
+        ``"[REDACTED]"``. A null or empty value is kept: it holds no secret
+        and shows why the response was rejected. Other keys are unchanged.
+    """
+    return {
+        key: "[REDACTED]" if key in _TOKEN_FIELDS and value not in (None, "") else value
+        for key, value in payload.items()
+    }
 
 
 class OAuth2ClientCredentials:
@@ -162,7 +185,9 @@ class OAuth2ClientCredentials:
                 carries the HTTP status code and raw body (e.g.
                 ``invalid_client``) — the healthcheck classifies auth failures
                 by string-matching these markers, so change them only together
-                with it.
+                with it. A rejected 2xx JSON object may still hold a live
+                token, so its message and ``.body`` carry a copy with the
+                :data:`_TOKEN_FIELDS` values replaced by ``"[REDACTED]"``.
             httpx.TransportError: If the last attempt could not reach the
                 endpoint at all.
         """
@@ -199,17 +224,24 @@ class OAuth2ClientCredentials:
                 resp.reason_phrase,
                 body=resp.text,
             ) from exc
-        if (
-            not isinstance(payload, dict)
-            or not isinstance(payload.get("access_token"), str)
-            or not payload["access_token"]
-        ):
+        if not isinstance(payload, dict):
             raise CertiNextAuthError(
                 f"Token endpoint returned invalid token payload (status {resp.status_code})\n"
                 f"URL: {resp.url}\nBody: {resp.text!r}",
                 resp.status_code,
                 resp.reason_phrase,
-                body=payload if isinstance(payload, dict) else resp.text,
+                body=resp.text,
+            )
+        # From here the response may hold a usable token, so the error keeps
+        # only a redacted copy: callers log .body and the message.
+        redacted = _redact_tokens(payload)
+        if not isinstance(payload.get("access_token"), str) or not payload["access_token"]:
+            raise CertiNextAuthError(
+                f"Token endpoint returned invalid token payload (status {resp.status_code})\n"
+                f"URL: {resp.url}\nBody: {json.dumps(redacted)!r}",
+                resp.status_code,
+                resp.reason_phrase,
+                body=redacted,
             )
         expires_in = payload.get("expires_in", 3600)
         try:
@@ -224,10 +256,10 @@ class OAuth2ClientCredentials:
         if not valid_expiry:
             raise CertiNextAuthError(
                 f"Token endpoint returned invalid expires_in (status {resp.status_code})\n"
-                f"URL: {resp.url}\nBody: {resp.text!r}",
+                f"URL: {resp.url}\nBody: {json.dumps(redacted)!r}",
                 resp.status_code,
                 resp.reason_phrase,
-                body=payload,
+                body=redacted,
             )
         self._access_token = payload["access_token"]
         self._expires_at = time.monotonic() + expires_in

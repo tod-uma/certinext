@@ -187,14 +187,14 @@ class TestFetchTokenErrors:
         ('["token"]', '["token"]'),
         ('{"error":"invalid_client"}', {"error": "invalid_client"}),
         ('{"access_token":null}', {"access_token": None}),
-        ('{"access_token":123}', {"access_token": 123}),
-        ('{"access_token":["tok"]}', {"access_token": ["tok"]}),
+        ('{"access_token":123}', {"access_token": "[REDACTED]"}),
+        ('{"access_token":["tok"]}', {"access_token": "[REDACTED]"}),
         ('{"access_token":""}', {"access_token": ""}),
-        ('{"access_token":"tok","expires_in":null}', {"access_token": "tok", "expires_in": None}),
-        ('{"access_token":"tok","expires_in":"3600"}', {"access_token": "tok", "expires_in": "3600"}),
+        ('{"access_token":"tok","expires_in":null}', {"access_token": "[REDACTED]", "expires_in": None}),
+        ('{"access_token":"tok","expires_in":"3600"}', {"access_token": "[REDACTED]", "expires_in": "3600"}),
     ])
     def test_invalid_success_payload_is_cached(self, text: str, expected: dict[str, object] | str) -> None:
-        """Invalid successful responses retain their body and enter failure holdoff."""
+        """Invalid successful responses keep a (token-redacted) body and enter failure holdoff."""
         auth = _make_auth()
         resp = httpx.Response(200, text=text, request=httpx.Request("POST", auth.token_url))
         with patch("certinext.auth.httpx.post", return_value=resp) as post:
@@ -222,14 +222,34 @@ class TestFetchTokenErrors:
                 auth.get_token()
         assert second.value is first.value
         assert first.value.summary == "token request: 200 OK"
+        assert "replacement" not in str(first.value)
         body = first.value.body
-        assert isinstance(body, dict) and body["access_token"] == "replacement"
+        assert isinstance(body, dict) and body["access_token"] == "[REDACTED]"
         if literal == "NaN":
             assert math.isnan(body["expires_in"])
         else:
-            assert body == resp.json()
+            assert body == {**resp.json(), "access_token": "[REDACTED]"}
         assert (auth._access_token, auth._expires_at) == ("original", deadline)
         assert post.call_count == 2
+
+    def test_rejected_success_response_redacts_tokens(self) -> None:
+        """A 2xx response rejected for its lifetime keeps every token out of the error."""
+        auth = _make_auth()
+        secrets = {"access_token": "live-access", "refresh_token": "live-refresh", "id_token": "live-id"}
+        resp = httpx.Response(200, json={**secrets, "expires_in": "3600", "token_type": "Bearer"},
+                              request=httpx.Request("POST", auth.token_url))
+        with patch("certinext.auth.httpx.post", return_value=resp):
+            with pytest.raises(CertiNextAuthError, match="invalid expires_in") as info:
+                auth.get_token()
+        exc = info.value
+        for secret in secrets.values():
+            assert secret not in str(exc)
+            assert secret not in repr(exc.body)
+            assert secret not in exc.summary
+        assert exc.body == {
+            "access_token": "[REDACTED]", "refresh_token": "[REDACTED]", "id_token": "[REDACTED]",
+            "expires_in": "3600", "token_type": "Bearer",
+        }
 
     def test_parser_memory_error_propagates(self) -> None:
         """A local parser failure leaves the next token fetch free to retry."""

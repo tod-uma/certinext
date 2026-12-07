@@ -235,7 +235,11 @@ class CertiNextAuthError(RuntimeError):
         reason: Its reason phrase (e.g. ``"Bad Gateway"``).
         body: The parsed JSON object or the raw response text, if supplied.
             Scrub a copy before logging because the endpoint may echo request
-            details. A cached failure shares this exception with other callers.
+            details. When a 2xx token response is rejected (no usable
+            ``access_token``, or an invalid ``expires_in``), its
+            ``access_token``, ``refresh_token`` and ``id_token`` values are
+            already replaced by ``"[REDACTED]"``. A cached failure shares this
+            exception with other callers.
     """
 
     def __init__(
