@@ -8,9 +8,9 @@
  because emSign issues from InCommon-branded intermediates.                                         
                                                                                                     
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --status                           STATUS                Filter by certificate status (e.g.      │
-│                                                          issued, expired, pending-dcv,           │
-│                                                          pending-csr, revoked, cancelled)        │
+│ --status                           STATUS                Filter the orders report by order       │
+│                                                          status: issued, revoked, expired,       │
+│                                                          cancelled, rejected or pending-approval │
 │ --sans                                                   Download and show every SAN; reuse      │
 │                                                          --cache if enabled                      │
 │ --csv                                                    Write CSV instead of a table (SANs as a │

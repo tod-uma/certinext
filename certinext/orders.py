@@ -163,10 +163,11 @@ class OrderAccessor:
         not prove a clamped page, and the total already stops the walk.
 
         Args:
-            status: Optional order status filter (e.g. ``"issued"``,
-                ``"expired"``; the vendor's documented enum also includes
-                the pending-* / revoked / cancelled / rejected order
-                states). Passed to the API ``status`` param each page.
+            status: Optional order status filter. The vendor's documented
+                values are ``"issued"``, ``"revoked"``, ``"expired"``,
+                ``"cancelled"``, ``"rejected"`` and ``"pending-approval"``;
+                other pending sub-statuses (``"pending-dcv"`` etc.) return
+                422 (IDEA-015). Passed to the API ``status`` param each page.
 
                 This filters on ORDER status, a field independent of the
                 returned records' :attr:`OrderRecord.certificate_status` —
