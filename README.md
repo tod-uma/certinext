@@ -2769,6 +2769,10 @@ when writing a `fullchain.pem` for an ACME server).
 
 #### Other lifecycle operations
 
+Revocation reasons use wire spellings such as `key-compromise` and
+`certificate-hold`. Earlier camelCase spellings are translated when sent.
+`privilege-withdrawn` is available only as the `revoke_reason` on reissue.
+
 ```python
 order.cancel("duplicate order")             # cancel an in-progress order (reason required)
 order.reject()                              # reject a draft order
