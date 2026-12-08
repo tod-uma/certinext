@@ -529,7 +529,22 @@ class TestSslOrderLifecycleMethods:
         mock_session.post.return_value = _ok_response({})
         order.revoke(reason="keyCompromise")
         _, kwargs = mock_session.post.call_args
-        assert kwargs["json"]["reason"] == "keyCompromise"
+        assert kwargs["json"]["reason"] == "key-compromise"
+
+    def test_canonical_revoke_reason(self) -> None:
+        """Canonical reasons are passed through with their note."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.revoke(reason="certificate-hold", note="review")
+        assert mock_session.post.call_args.kwargs["json"] == {"reason": "certificate-hold", "note": "review"}
+
+    @pytest.mark.parametrize("reason", ["privilegeWithdrawn", "privilege-withdrawn"])
+    def test_reissue_only_reason_is_refused(self, reason: str) -> None:
+        """Neither spelling can send an unsupported standalone revocation."""
+        order, mock_session = self._make_order()
+        with pytest.raises(ValueError, match="only during reissue"):
+            order.revoke(reason=reason)  # type: ignore[arg-type]
+        mock_session.post.assert_not_called()
 
     def test_revoke_without_reason_sends_none_body(self) -> None:
         """revoke() with no reason sends json=None."""
@@ -547,6 +562,15 @@ class TestSslOrderReissue:
         client, mock_session = _make_client()
         order = SslOrder.from_payload(client, _ORDER_DATA)
         return order, mock_session
+
+    def test_reissue_translates_legacy_reason(self) -> None:
+        """Reissue keeps its free-text reason separate from the wire revocation reason."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", csr="test", reason="rotate", revoke_previous=True, revoke_reason="privilegeWithdrawn")
+        body = mock_session.post.call_args.kwargs["json"]
+        assert body["reason"] == "rotate"
+        assert body["revokeReason"] == "privilege-withdrawn"
 
     def test_reissue_rekey_posts_with_csr(self) -> None:
         """reissue('rekey', csr=...) includes mode and csr in the body."""

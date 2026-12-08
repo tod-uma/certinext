@@ -50,17 +50,38 @@ ReissueMode = Literal["rekey", "update-sans"]
 
 RevocationReason = Literal[
     "unspecified",
+    "key-compromise",
+    "ca-compromise",
+    "affiliation-changed",
+    "cessation-of-operation",
+    "certificate-hold",
+    "remove-from-crl",
+    "aa-compromise",
+    "superseded",
+    # Legacy camelCase aliases, translated to the kebab-case wire values on send.
     "keyCompromise",
     "cACompromise",
     "affiliationChanged",
-    "superseded",
     "cessationOfOperation",
-    "privilegeWithdrawn",
 ]
 """Valid ``reason`` values accepted by :meth:`SslOrder.revoke`.
 
-Maps to the RFC 5280 CRL reason code extensions supported by CertiNext.
+Maps to the RFC 5280 CRL reason code extensions supported by CertiNext. The
+kebab-case values are the API's own spelling; the camelCase entries are legacy
+aliases kept for compatibility and translated before the request is sent.
 """
+
+
+ReissueRevocationReason = Literal[RevocationReason, "privilege-withdrawn", "privilegeWithdrawn"]
+"""Reasons accepted when revoking the previous certificate during reissue."""
+
+_LEGACY_REASON_NAMES = {
+    "keyCompromise": "key-compromise",
+    "cACompromise": "ca-compromise",
+    "affiliationChanged": "affiliation-changed",
+    "cessationOfOperation": "cessation-of-operation",
+    "privilegeWithdrawn": "privilege-withdrawn",
+}
 
 
 class DcvChallenge(CertiNextModel):
@@ -764,10 +785,14 @@ class SslOrder(CertiNextModel):
 
         Raises:
             CertiNextAPIError: On a non-2xx API response. Provides ``.status_code`` and ``.body``.
+            ValueError: If the reason is reserved for reissue.
         """
         body: dict[str, Any] = {}
         if reason is not None:
-            body["reason"] = reason
+            wire_reason = _LEGACY_REASON_NAMES.get(reason, reason)
+            if wire_reason == "privilege-withdrawn":
+                raise ValueError("privilege-withdrawn is supported only during reissue")
+            body["reason"] = wire_reason
         if note is not None:
             body["note"] = note
         return self._require_client().post(f"{_SSL_BASE}/{self.order_id}/revoke", json=body or None)
@@ -779,7 +804,7 @@ class SslOrder(CertiNextModel):
         additional_domains: list[str] | None = None,
         reason: str | None = None,
         revoke_previous: bool = False,
-        revoke_reason: RevocationReason | None = None,
+        revoke_reason: ReissueRevocationReason | None = None,
         revoke_all_prior_reissues: bool = False,
     ) -> dict[str, Any]:
         """Reissue this certificate.
@@ -795,7 +820,7 @@ class SslOrder(CertiNextModel):
                 ``"Key rotation"``).
             revoke_previous: When ``True``, revoke the currently-issued
                 certificate as part of this reissue. Defaults to ``False``.
-            revoke_reason: Revocation reason from :data:`RevocationReason` to
+            revoke_reason: Revocation reason from :data:`ReissueRevocationReason` to
                 use when revoking the previous certificate. Only meaningful when
                 ``revoke_previous=True``.
             revoke_all_prior_reissues: When ``True``, revoke all previously
@@ -834,7 +859,7 @@ class SslOrder(CertiNextModel):
         if revoke_previous:
             body["revokePrevious"] = True
         if revoke_reason is not None:
-            body["revokeReason"] = revoke_reason
+            body["revokeReason"] = _LEGACY_REASON_NAMES.get(revoke_reason, revoke_reason)
         if revoke_all_prior_reissues:
             body["revokeAllPriorReissues"] = True
         return self._require_client().post(f"{_SSL_BASE}/{self.order_id}/reissue", json=body)
