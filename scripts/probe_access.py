@@ -394,9 +394,33 @@ def shape(key: str, value: Any, depth: int = 0) -> str:
 
 
 def _failure_note(exc: CertiNextAPIError | CertiNextAuthError | httpx.HTTPError) -> str:
-    """Describe a failed probe without copying response text or request URLs into its report."""
-    if isinstance(exc, (CertiNextAPIError, CertiNextAuthError)):
-        return f"{type(exc).__name__} (HTTP {exc.status_code})"
+    """Describe a failed probe for the report without printing values.
+
+    The report promises key names and counts, never values, so the vendor's
+    free-text ``detail`` (which can name a domain, and whose ``path`` holds
+    order ids) is left out. What a support ticket needs is kept: the HTTP
+    status, the ``EMS-`` code and the vendor's ``x-correlation-id``. A token
+    error gives its body-free
+    :attr:`~certinext.exceptions.CertiNextAuthError.summary`, since a token
+    response can carry credentials; a transport error gives only its class,
+    which keeps request URLs out.
+
+    Args:
+        exc: The failure.
+
+    Returns:
+        One line for the report's note column, e.g.
+        ``CertiNextAPIError HTTP 403 EMS-1004 [x-correlation-id: abc]``.
+    """
+    if isinstance(exc, CertiNextAPIError):
+        parts = [type(exc).__name__, f"HTTP {exc.status_code}"]
+        if exc.ems_code:
+            parts.append(exc.ems_code)
+        if exc.vendor_correlation_id:
+            parts.append(f"[x-correlation-id: {exc.vendor_correlation_id}]")
+        return " ".join(parts)
+    if isinstance(exc, CertiNextAuthError):
+        return f"CertiNextAuthError: {exc.summary}"
     return type(exc).__name__
 
 
