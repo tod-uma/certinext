@@ -43,7 +43,8 @@ GETs, 2026-08-07):
 - `request_number` is **not** a lookup key; `sess.ssl.get()` returns 404
   for it.
 - So the report row → cancellable order path needs no new endpoint work.
-  `cancel()`, `reject()`, and `revoke()` already exist on the order model.
+  `cancel()` and `revoke()` already exist on the order model. Draft cancellation
+  requires a request ID; the legacy order rejection route is unverified (#37).
 
 Sketch:
 
@@ -96,11 +97,11 @@ happen anyway.
 
 ## References
 
-- [CertiNext API — order cancel/reject/revoke](https://us-api.certinext.io)
-  (endpoints `/ssl/{orderId}/cancel`, `/reject`, `/revoke`; see the
-  vendor OpenAPI spec tracked in `certinext-spec-snapshots`)
-- `certinext/models/ssl_certificates.py` — `cancel()`, `reject()`,
-  `revoke()` on the order model
+- [CertiNext API — order cancel/revoke](https://us-api.certinext.io)
+  (endpoints `/ssl-certificates/{orderId}/cancel` and `/revoke`, plus
+  `/ssl-certificates/requests/{requestId}/cancel` for drafts; see the vendor
+  OpenAPI spec tracked in `certinext-spec-snapshots`)
+- `certinext/models/ssl_certificates.py` implements order cancellation and revocation.
 - `certinext-zabbix` `docs/deployment.md` — records the backlog as the
   prerequisite for order-health notifications
 - [IDEA-008](IDEA-008-root-level-cli-option-set.md) — shared CLI option

@@ -61,7 +61,7 @@ def list_certificates(
         None,
         "--status",
         metavar="STATUS",
-        help=("Filter by certificate status (e.g. issued, expired, pending-dcv, pending-csr, revoked, cancelled)"),
+        help="Filter the orders report by status (for example, issued or expired)",
     ),
     sans: bool = typer.Option(False, "--sans", help="Download and show every SAN; reuse --cache if enabled"),
     csv_output: bool = typer.Option(False, "--csv", help="Write CSV instead of a table (SANs as a JSON array)"),

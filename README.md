@@ -973,7 +973,7 @@ the list still prints.
 #### Arguments
 
 ```
---status STATUS   Filter by certificate status (issued, expired, pending-dcv, etc.)
+--status STATUS   Filter the orders report by status (for example, issued or expired)
 --json            Output raw JSON instead of tabular format
 --csv             Output CSV instead of tabular format
 -o, --output FILE Write the table, JSON, or CSV to FILE (UTF-8) instead of stdout
@@ -986,7 +986,6 @@ the list still prints.
 certinext list-certificates
 certinext list-certificates --status issued
 certinext list-certificates --status expired
-certinext list-certificates --status pending-dcv
 certinext list-certificates --sandbox --json
 certinext list-certificates --json -o certificates.json
 certinext list-certificates --csv -o certificates.csv
@@ -2775,10 +2774,13 @@ Revocation reasons use wire spellings such as `key-compromise` and
 
 ```python
 order.cancel("duplicate order")             # cancel an in-progress order (reason required)
-order.reject()                              # reject a draft order
 order.revoke(reason="key-compromise")       # revoke an issued certificate
 order.reissue("rekey", csr=new_csr_pem)     # reissue with a new key
 ```
+
+The vendor specifications document draft cancellation by **request ID**.
+The legacy `order.reject()` method addresses an order ID. Support for that
+route is unverified (issue #37).
 
 > **A reissue creates a new order.** It does not modify the order you call it
 > on. The API derives a fresh order from the original (`<orderId>` →
