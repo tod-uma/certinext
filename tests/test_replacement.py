@@ -1737,7 +1737,7 @@ def test_opened_entry_is_checked_again(tmp_path: Path, monkeypatch: pytest.Monke
         st[6] = _inspection_cache._MAX_ENTRY_BYTES + 1  # st_size
         return os.stat_result(st)
 
-    monkeypatch.setattr(_inspection_cache.os, "fstat", grown)
+    monkeypatch.setattr(os, "fstat", grown)
     assert cache.get("ORDER-1", "S1") is None
 
 
