@@ -48,8 +48,13 @@ does not accept.
    fills one in. A missing reason raises before any request is sent:
    `revoke()` has no default (a bare call is a type error), and an explicit
    `None` raises `ValueError` naming `"unspecified"` as the explicit choice.
-   `reissue()` and `cancel()` raise `ValueError` for a missing, blank or
-   over-long reason.
+   `reissue()` raises `ValueError` for a missing or over-long (more than 500
+   characters) reason. A blank reissue reason is sent as given, because the
+   schema allows one (`minLength: 0`) and no server rejection has been seen.
+   `cancel()` is stricter: it also refuses a blank reason, because the server
+   has been seen rejecting one (`422 Cancellation Remarks cannot be empty`)
+   even though the spec does not require a cancel reason at all. The library
+   refuses only what the spec or an observed server rejection rules out.
 2. **A reason the API makes optional stays optional**, and the docs say plainly
    that leaving it out lets the **vendor** choose (today: reissue's
    `revoke_reason`).
@@ -78,7 +83,8 @@ does not accept.
 
 `tests/test_ssl_certificates.py`: `test_revoke_without_reason_is_a_type_error`,
 `test_revoke_with_none_reason_raises`, `test_reissue_without_reason_raises`,
-`test_reissue_bad_reason_raises`, `test_reissue_positional_reason_still_works`,
+`test_reissue_bad_reason_raises`, `test_reissue_blank_reason_is_sent_as_given`,
+`test_reissue_positional_reason_still_works`,
 and the pinned `cancel()` messages.
 
 ## Pros and cons of the options

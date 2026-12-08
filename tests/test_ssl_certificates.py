@@ -612,7 +612,7 @@ class TestSslOrderReissue:
         assert kwargs["json"]["additionalDomains"] == ["api.example.com"]
 
     def test_reissue_csr_still_positional(self) -> None:
-        """mode and csr stay positional; only reason onward became keyword-only."""
+        """mode and csr stay positional, as in 1.4."""
         order, mock_session = self._make_order()
         mock_session.post.return_value = _ok_response({})
         order.reissue("rekey", "CSR-PEM", reason="rotate")
@@ -651,9 +651,21 @@ class TestSslOrderReissue:
         order.reissue("rekey", csr="CSR-PEM", reason="x" * 500)
         assert len(mock_session.post.call_args.kwargs["json"]["reason"]) == 500
 
-    @pytest.mark.parametrize("reason", [None, "", "   ", "x" * 501])
+    @pytest.mark.parametrize("reason", ["", "   "])
+    def test_reissue_blank_reason_is_sent_as_given(self, reason: str) -> None:
+        """The spec allows a blank reissue reason (minLength 0), so it is the caller's choice.
+
+        Unlike cancel(), no server rejection of a blank reissue reason has been
+        observed, so refusing it would break a spec-valid 1.4 call (ADR 0036).
+        """
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", csr="CSR-PEM", reason=reason)
+        assert mock_session.post.call_args.kwargs["json"]["reason"] == reason
+
+    @pytest.mark.parametrize("reason", [None, "x" * 501])
     def test_reissue_bad_reason_raises(self, reason: str | None) -> None:
-        """None, blank and over-long reasons are refused before any request."""
+        """Missing and over-long reasons are refused before any request."""
         order, mock_session = self._make_order()
         with pytest.raises(ValueError, match="reissue\\(\\)"):
             order.reissue("rekey", csr="CSR-PEM", reason=reason)

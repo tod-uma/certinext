@@ -84,20 +84,26 @@ _LEGACY_REASON_NAMES = {
 }
 
 
-def _check_free_text_reason(method: str, reason: str | None) -> None:
+def _check_free_text_reason(method: str, reason: str | None, *, allow_blank: bool) -> None:
     """Validate a required free-text ``reason`` before it is sent.
 
-    The API requires a reason on cancel and reissue and limits it to 500
-    characters. The library never supplies one on the caller's behalf.
+    The library never supplies a reason on the caller's behalf (ADR 0036), and
+    the spec limits these reasons to 500 characters.
 
     Args:
         method: Name of the calling method, used in the error message.
         reason: The caller's reason.
+        allow_blank: Whether an empty or whitespace-only reason may be sent.
+            ``False`` only where the server has been seen to reject one (cancel:
+            ``422 Cancellation Remarks cannot be empty``). Where the spec allows
+            a blank value and no rejection has been observed (reissue), a blank
+            reason is the caller's choice and is sent as given.
 
     Raises:
-        ValueError: If ``reason`` is ``None``, blank, or longer than 500 characters.
+        ValueError: If ``reason`` is ``None``, longer than 500 characters, or
+            blank when ``allow_blank`` is ``False``.
     """
-    if reason is None or not reason.strip():
+    if reason is None or (not allow_blank and not reason.strip()):
         raise ValueError(f"{method}() needs a non-empty reason")
     if len(reason) > 500:
         raise ValueError(f"{method}() reason must be at most 500 characters")
@@ -768,7 +774,7 @@ class SslOrder(CertiNextModel):
             ValueError: If ``reason`` is blank or longer than 500 characters.
             CertiNextAPIError: On a non-2xx API response. Provides ``.status_code`` and ``.body``.
         """
-        _check_free_text_reason("cancel", reason)
+        _check_free_text_reason("cancel", reason, allow_blank=False)
         return self._require_client().post(
             f"{_SSL_BASE}/{self.order_id}/cancel", json={"reason": reason}
         )
@@ -839,10 +845,11 @@ class SslOrder(CertiNextModel):
             csr: PEM-encoded CSR. Required when ``mode="rekey"``.
             additional_domains: List of additional domain names to add as SANs.
                 Required when ``mode="update-sans"``.
-            reason: Free-text reason for the reissue (e.g. ``"Key rotation"``):
-                non-blank, at most 500 characters. Required (ADR 0036): the
-                API's ``ReissueRequest`` schema requires it and the library does
-                not invent one, so leaving it out raises ``ValueError``. It
+            reason: Free-text reason for the reissue (e.g. ``"Key rotation"``),
+                at most 500 characters. Required (ADR 0036): the API's
+                ``ReissueRequest`` schema requires it and the library does not
+                invent one, so leaving it out raises ``ValueError``. A blank
+                string is sent as given (the schema allows it). It
                 keeps its 1.4 position and ``None`` default only so existing
                 positional calls that pass a reason keep working.
             revoke_previous: When ``True``, revoke the currently-issued
@@ -872,11 +879,10 @@ class SslOrder(CertiNextModel):
 
         Raises:
             ValueError: If required arguments for the selected ``mode`` are
-                missing, or ``reason`` is ``None``, blank or longer than 500
-                characters.
+                missing, or ``reason`` is ``None`` or longer than 500 characters.
             CertiNextAPIError: On a non-2xx API response. Provides ``.status_code`` and ``.body``.
         """
-        _check_free_text_reason("reissue", reason)
+        _check_free_text_reason("reissue", reason, allow_blank=True)
         if mode == "rekey" and csr is None:
             raise ValueError("csr is required when mode='rekey'")
         if mode == "update-sans" and additional_domains is None:
