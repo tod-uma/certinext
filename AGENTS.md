@@ -30,10 +30,10 @@ uv run mypy .        # strict, package + tests
 uv run pyright
 ```
 
-Integration and probe tests are skipped automatically when sandbox
-credentials aren't available (`certinext setup keyring --sandbox` locally,
-or `CERTINEXT_SANDBOX_CLIENT_ID`/`CERTINEXT_SANDBOX_CLIENT_SECRET` CI
-variables) — safe to run without them, they just won't do anything.
+Integration tests use sandbox credentials and can issue certificates. Probes
+default to sandbox. Setting `CERTINEXT_PROBE_ENV=prod` selects the production
+profile for read-only probes. Each suite skips when its selected credentials
+are unavailable. For offline verification, use the unit-test marker above.
 
 CI (`.gitlab-ci.yml` and `.github/workflows/ci.yml`) pins every job to
 `uv sync --locked --extra dev` against the committed `uv.lock` — don't add

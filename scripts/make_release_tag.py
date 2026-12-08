@@ -298,15 +298,17 @@ def edit_in_editor(message_file: Path) -> None:
     Args:
         message_file: Path to the draft message file to edit.
     """
-    editor = subprocess.run(
+    editor_result = subprocess.run(
         ["git", "var", "GIT_EDITOR"], capture_output=True, text=True
-    ).stdout.strip()
-    if not editor:
-        print("No git editor configured; skipping edit step.", file=sys.stderr)
-        return
+    )
+    editor = editor_result.stdout.strip()
+    if editor_result.returncode or not editor:
+        raise SystemExit("Cannot resolve Git editor. Use --no-edit to accept the draft.")
     # GIT_EDITOR may include arguments (e.g. "code --wait"), so invoke it the
     # way git does -- through the shell -- rather than as a bare executable.
-    subprocess.run(f'{editor} "{message_file}"', shell=True)
+    result = subprocess.run(f'{editor} "{message_file}"', shell=True)
+    if result.returncode:
+        raise SystemExit(f"Editor exited with status {result.returncode}. Tag creation aborted.")
 
 
 def create_tag(tag: str, message_file: Path, force: bool) -> None:
@@ -411,7 +413,7 @@ def main() -> None:
         print(f"Created tag {tag}. Review it with:", file=sys.stderr)
         print(f"    git show {tag}", file=sys.stderr)
         print("Then push it to publish the release:", file=sys.stderr)
-        print(f"    git push origin {tag}", file=sys.stderr)
+        print(f"    git push gitlab {tag}", file=sys.stderr)
     except KeyboardInterrupt:
         print("\nAborted.", file=sys.stderr)
         raise SystemExit(130)

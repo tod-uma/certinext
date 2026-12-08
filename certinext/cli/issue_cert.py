@@ -43,6 +43,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
+import httpx
 import structlog
 import typer
 from rich.progress import Progress
@@ -55,6 +56,7 @@ from certinext.cli_support import fatal_api_error, prompt_stderr
 from certinext.csr import CsrInfo
 from certinext.exceptions import (
     CertiNextAPIError,
+    CertiNextAuthError,
     CertiNextCreateTimeoutError,
     CertiNextOrderRecoveryError,
     CertiNextTimeoutError,
@@ -655,10 +657,10 @@ def _try_download_write_binary(
     """
     try:
         data = download_fn()
-    except CertiNextAPIError as exc:
+    except (CertiNextAPIError, CertiNextAuthError, httpx.TransportError) as exc:
         log.warning(
             "Skipping format - download failed",
-            output=label, path=path, status_code=exc.status_code,
+            output=label, path=path, status_code=getattr(exc, "status_code", None), error_type=type(exc).__name__,
         )
         return False
     try:

@@ -39,6 +39,32 @@ def _make_client() -> tuple[CertiNextClient, MagicMock]:
     return client, mock_session
 
 
+def test_client_does_not_follow_redirects() -> None:
+    """API redirects must surface as errors instead of issuing a second request."""
+    client = CertiNextClient(
+        base_url="https://us-api.certinext.io",
+        token_url="https://us-api.certinext.io/oauth/token",
+        client_id="test",
+        client_secret="secret",
+    )
+    assert client._session.follow_redirects is False
+
+
+def test_client_context_closes_connection_pool() -> None:
+    """Managed clients close their owned HTTP connection pools."""
+    client, transport = _make_client()
+    with client as managed:
+        assert managed is client
+    transport.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("token_url", ["http://example.invalid/oauth/token", "https://example.invalid/t?x=1"])
+def test_client_rejects_insecure_or_malformed_token_url(token_url: str) -> None:
+    """OAuth credentials must be sent only to a validated HTTPS endpoint."""
+    with pytest.raises(ValueError):
+        CertiNextClient("https://example.invalid", token_url, "test", "secret")
+
+
 def _ok_response(payload: object = None) -> MagicMock:
     """Return a mock response with a 200 status and the given JSON payload."""
     resp = MagicMock()
@@ -124,6 +150,17 @@ class TestPost:
         mock_session.post.return_value = _ok_response({"domainId": "xyz"})
         result = client.post("/api/certinext/v2/domains", json={"name": "test.example.edu"})
         assert result == {"domainId": "xyz"}
+
+
+@pytest.mark.parametrize(("status", "text"), [(302, ""), (404, "null"), (429, "[]"), (500, '"failure"')])
+def test_non_success_preserves_non_object_error_text(status: int, text: str) -> None:
+    """A terminal redirect or non-object error keeps the status and original text."""
+    client, transport = _make_client()
+    transport.get.return_value = httpx.Response(status, text=text)
+    with pytest.raises(CertiNextAPIError) as caught:
+        client.get("/test")
+    assert caught.value.status_code == status
+    assert caught.value.body == text
 
 
 class TestDelete:
@@ -262,7 +299,8 @@ class TestTokenRefreshOn401:
         """The token passed to invalidate() is the one the rejected request carried."""
         client, mock_session = _make_client()
         rejected = httpx.Response(
-            401, json={"error": "ACCESS_TOKEN_REVOKED"},
+            401,
+            json={"error": "ACCESS_TOKEN_REVOKED"},
             request=httpx.Request("GET", "https://example.test/x", headers={"Authorization": "Bearer t-old"}),
         )
         mock_session.get.side_effect = [rejected, _ok_response({"orderId": "abc"})]
@@ -302,7 +340,9 @@ class TestPathGuard:
         """Valid ids, including domain names, come back byte for byte (no percent-encoding)."""
         assert path_segment(good) == str(good)
 
-    @pytest.mark.parametrize("bad", ["", ".", "..", "a/b", "../x", "a?b=1", "a#b", "a\\b"])
+    @pytest.mark.parametrize(
+        "bad", ["", ".", "..", "a/b", "../x", "a?b=1", "a#b", "a\\b", "%2e%2e", "a;b", "a b", "a\n"]
+    )
     def test_path_segment_rejects(self, bad: str) -> None:
         """Anything that is not one opaque segment is refused."""
         with pytest.raises(ValueError):
@@ -311,6 +351,7 @@ class TestPathGuard:
     @pytest.mark.parametrize(
         "path",
         [
+            "missing-leading-slash",
             "/api/certinext/v2/domains/../organizations",
             "/api/certinext/v2/domains/./5",
             "/api/certinext/v2/domains//deactivate",
@@ -318,6 +359,9 @@ class TestPathGuard:
             "/api/certinext/v2/domains/5#frag",
             "/api/certinext/v2/domains/5\\deactivate",
             "/api/certinext/v2/domains/..",
+            "/api/certinext/v2/domains/%2e%2e",
+            "/api/certinext/v2/domains/a;b",
+            "/api/certinext/v2/domains/a b",
         ],
     )
     @pytest.mark.parametrize("method", ["get", "post", "put", "patch", "delete"])

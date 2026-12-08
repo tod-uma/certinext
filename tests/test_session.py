@@ -14,6 +14,8 @@
 
 """Tests for certinext.session.CertiNextSession and the certinext.session() factory."""
 
+import pytest
+
 import certinext
 from certinext.accounts import AccountAccessor
 from certinext.catalog import CatalogAccessor
@@ -128,10 +130,36 @@ class TestSessionFactory:
     def test_explicit_url_overrides_sandbox_flag(self) -> None:
         """An explicit base_url takes precedence over sandbox=True."""
         custom = "https://custom-api.example.com"
-        sess = certinext.session(
-            base_url=custom, client_id="acct", client_secret="secret", sandbox=True
-        )
+        sess = certinext.session(base_url=custom, client_id="acct", client_secret="secret", sandbox=True)
         assert sess._client.base_url == custom
+        assert sess.sandbox is False
+
+    def test_explicit_sandbox_url_sets_sandbox_attribute(self) -> None:
+        """The resolved endpoint determines the public environment attribute."""
+        sess = certinext.session(base_url=certinext.SANDBOX_BASE_URL)
+        assert sess.sandbox is True
+
+    def test_session_context_closes_client(self) -> None:
+        """Managed sessions close their underlying client."""
+        sess = certinext.session()
+        with sess as managed:
+            assert managed is sess
+        assert sess._client._session.is_closed
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            "https://",
+            "http://example.invalid",
+            "https://example.invalid?q=1",
+            "https://example.invalid#x",
+            " https://example.invalid",
+        ],
+    )
+    def test_rejects_invalid_base_url(self, base_url: str) -> None:
+        """Reject malformed or insecure API destinations before deriving OAuth URL."""
+        with pytest.raises(ValueError):
+            certinext.session(base_url=base_url)
 
     def test_custom_base_url_derives_its_token_url(self) -> None:
         """A custom base_url without token_url sends OAuth to that host (R2b finding 7)."""
@@ -162,6 +190,11 @@ class TestSessionFactory:
 class TestCertiNextSessionSandbox:
     """CertiNextSession.__init__ sandbox URL defaulting."""
 
+    def test_custom_base_selects_matching_token_endpoint(self) -> None:
+        """Direct construction uses the explicit deployment for OAuth even with sandbox set."""
+        sess = CertiNextSession(base_url="https://qa.example.invalid/", sandbox=True)
+        assert sess._client._auth.token_url == "https://qa.example.invalid/oauth/token"
+
     def test_sandbox_true_defaults_to_sandbox_base_url(self) -> None:
         """CertiNextSession(sandbox=True) uses sandbox base URL by default."""
         sess = CertiNextSession(client_id="acct", client_secret="secret", sandbox=True)
@@ -175,7 +208,5 @@ class TestCertiNextSessionSandbox:
     def test_explicit_base_url_overrides_sandbox(self) -> None:
         """An explicit base_url overrides the sandbox=True default."""
         custom = "https://eu-api.certinext.io"
-        sess = CertiNextSession(
-            base_url=custom, client_id="acct", client_secret="secret", sandbox=True
-        )
+        sess = CertiNextSession(base_url=custom, client_id="acct", client_secret="secret", sandbox=True)
         assert sess._client.base_url == custom

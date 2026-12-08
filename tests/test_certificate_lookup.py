@@ -33,6 +33,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from certinext._inspection_cache import InspectionCache
+from certinext._serial import serial_matches_leaf
 from certinext.certificate_lookup import CertificateEntry, LookupField, enrich_sans, lookup_certificates
 from certinext.cli import main
 from certinext.cli._shared import _output_stream
@@ -719,3 +720,9 @@ def test_list_partial_sans_output_file(
     captured = capsys.readouterr()
     assert not captured.out and "SANs unknown" in captured.err
     assert json.loads(path.read_text(encoding="utf-8"))[0]["sans"] is None
+
+
+def test_oversized_decimal_serial_is_a_mismatch() -> None:
+    """An unexpected long decimal report field cannot abort leaf verification."""
+    assert not serial_matches_leaf("9" * 5000, 123)
+    assert serial_matches_leaf("0" * 5000 + "123", 123)

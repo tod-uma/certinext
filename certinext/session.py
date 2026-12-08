@@ -20,7 +20,7 @@ from .accounts import AccountAccessor
 from .api_credentials import ApiCredentialAccessor
 from .audit import AuditAccessor
 from .catalog import CatalogAccessor
-from .client import CertiNextClient, TimeoutSpec
+from .client import CertiNextClient, TimeoutSpec, _validate_endpoint
 from .domains import DomainAccessor
 from .ledger import LedgerAccessor
 from .orders import OrderAccessor
@@ -77,8 +77,8 @@ class CertiNextSession:
             base_url: CertiNext API base URL. Defaults to the US production
                 endpoint, or the US sandbox endpoint when ``sandbox=True``.
                 Explicit values always take precedence over the ``sandbox`` flag.
-            token_url: OAuth 2.0 token endpoint URL. Defaults to match
-                ``base_url`` (production or sandbox).
+            token_url: OAuth 2.0 token endpoint URL. Defaults to
+                ``<resolved base_url>/oauth/token``.
             client_id: Your CertiNext account number (used as the OAuth client ID).
             client_secret: OAuth client secret generated in the CertiNext portal.
             scope: Optional OAuth scope string.
@@ -108,14 +108,23 @@ class CertiNextSession:
                 (``EINVAL``), or the path can't be stat'ed for a reason
                 other than not existing. See ADR 0034.
         """
-        from . import BASE_URL, SANDBOX_BASE_URL, SANDBOX_TOKEN_URL, TOKEN_URL
-        self.sandbox = sandbox
+        from . import BASE_URL, SANDBOX_BASE_URL
+
         resolved_base = base_url or (SANDBOX_BASE_URL if sandbox else BASE_URL)
-        resolved_token = token_url or (SANDBOX_TOKEN_URL if sandbox else TOKEN_URL)
+        _validate_endpoint(resolved_base, "base_url")
+        resolved_token = token_url or f"{resolved_base.rstrip('/')}/oauth/token"
+        self.sandbox = resolved_base.rstrip("/") == SANDBOX_BASE_URL.rstrip("/")
         self._client = CertiNextClient(
-            resolved_base, resolved_token, client_id, client_secret, scope,
-            timeout=timeout, create_timeout=create_timeout, retry=retry,
-            proxy=proxy, verify=verify,
+            resolved_base,
+            resolved_token,
+            client_id,
+            client_secret,
+            scope,
+            timeout=timeout,
+            create_timeout=create_timeout,
+            retry=retry,
+            proxy=proxy,
+            verify=verify,
         )
         self.accounts = AccountAccessor(self._client)
         self.catalog = CatalogAccessor(self._client)
@@ -127,6 +136,18 @@ class CertiNextSession:
         self.audit = AuditAccessor(self._client)
         self.users = UserAccessor(self._client)
         self.v3_orders = V3OrderAccessor(self._client)
+
+    def close(self) -> None:
+        """Release this session's HTTP connection pool."""
+        self._client.close()
+
+    def __enter__(self) -> "CertiNextSession":
+        """Return this session for a managed lifetime."""
+        return self
+
+    def __exit__(self, _exc_type: object, _exc_value: object, _traceback: object) -> None:
+        """Close the session when leaving a managed lifetime."""
+        self.close()
 
     @property
     def retry(self) -> RetryPolicy | None:

@@ -91,6 +91,50 @@ def test_vendor_correlation_id_in_attribute_and_message(cls: type[CertiNextAPIEr
     assert str(exc) == "HTTP 404: Not Found [x-correlation-id: vendor-9]"
 
 
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("https://login.example.test/sso", "https://login.example.test/sso"),
+        ("https://other.example.test/p?access_token=SECRET#frag", "https://other.example.test/p"),
+        ("/api/certinext/v2/domains/", "/api/certinext/v2/domains/"),
+    ],
+)
+def test_redirect_names_location_without_query(location: str, expected: str) -> None:
+    """A 3xx is never followed (ADR 0035), so its message says where it pointed, minus query and fragment.
+
+    Args:
+        location: The ``Location`` header.
+        expected: The target the message should name.
+    """
+    exc = CertiNextAPIError(302, "", response=_response(302, {"Location": location}))
+    assert str(exc) == f"HTTP 302: (redirect to {expected}, not followed)"
+    assert "SECRET" not in str(exc)
+
+
+def test_redirect_keeps_body_and_correlation_id() -> None:
+    """The redirect note sits between the body text and the vendor correlation ID."""
+    response = _response(301, {"Location": "https://x.example.test/", "x-correlation-id": "v-1"})
+    exc = CertiNextAPIError(301, "Moved", response=response)
+    assert str(exc) == "HTTP 301: Moved (redirect to https://x.example.test/, not followed) [x-correlation-id: v-1]"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _response(302, {}),
+        _response(302, {"Location": "?only=query"}),
+        _response(404, {"Location": "https://x.example.test/"}),
+    ],
+)
+def test_no_redirect_note(response: httpx.Response) -> None:
+    """No note without a usable ``Location``, or on a non-3xx that happens to carry one.
+
+    Args:
+        response: The response.
+    """
+    assert "redirect" not in str(CertiNextAPIError(response.status_code, "x", response=response))
+
+
 @pytest.mark.parametrize("response", [None, _response(500, {}), _response(500, {"x-correlation-id": ""})])
 def test_no_vendor_correlation_id(response: httpx.Response | None) -> None:
     """Without a response, or without the header, the attribute is None and the message unchanged.

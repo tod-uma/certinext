@@ -24,6 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from certinext.exceptions import (
     CertiNextAPIError,
+    CertiNextAuthError,
     CertiNextNotFoundError,
     CertiNextRateLimitError,
 )
@@ -115,6 +116,13 @@ class TestClassifyOutcomes:
         result = _classify(_raise(CertiNextAPIError(403, {"title": "Forbidden"})))
         assert result.outcome == Outcome.DENIED
         assert result.http_status == 403
+
+    def test_typed_auth_failure_omits_token_response(self) -> None:
+        """The health report exposes the OAuth status without the response contents."""
+        result = _classify(_raise(CertiNextAuthError("private token response", 401, "Unauthorized")))
+        assert result.outcome == Outcome.DENIED
+        assert result.http_status == 401
+        assert result.message == "token request: 401 Unauthorized"
 
     def test_denied_on_token_runtime_error(self) -> None:
         """A token RuntimeError naming invalid_client is DENIED (no status code)."""

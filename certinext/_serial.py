@@ -54,4 +54,4 @@ def serial_matches_leaf(report_serial: str, leaf_serial: int) -> bool:
     if normalize_serial(report_serial) == format(leaf_serial, "x"):
         return True
     compact = report_serial.strip()
-    return compact.isascii() and compact.isdecimal() and int(compact, 10) == leaf_serial
+    return compact.isascii() and compact.isdecimal() and (compact.lstrip("0") or "0") == str(leaf_serial)

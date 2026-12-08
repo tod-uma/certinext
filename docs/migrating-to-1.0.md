@@ -160,7 +160,7 @@ both paths are documented as public for 1.0.
 ## If something doesn't match this page
 
 File a GitLab issue against this repo. The
-[phased refactor plan](plans/pydantic-typer-refactor/README.md) has the
+[phased refactor plan](plans/archive/pydantic-typer-refactor/README.md) has the
 full implementation record per phase if you need more detail than fits
 here.
 

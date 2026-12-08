@@ -120,6 +120,9 @@ def _hoist_shared_options(args: list[str]) -> list[str]:
     i = 0
     while i < len(args):
         token = args[i]
+        if token == "--":
+            kept.extend(args[i:])
+            break
         name = token.split("=", 1)[0]
         if name in _VALUE_OPTS:
             if "=" in token:

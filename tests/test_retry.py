@@ -204,7 +204,9 @@ def test_attempts_one_disables_retry() -> None:
     assert waits == []
 
 
-@pytest.mark.parametrize("kwargs", [{"attempts": 0}, {"delay": -1.0}, {"max_delay": -1.0}])
+@pytest.mark.parametrize("kwargs", [
+    {"attempts": 0}, {"delay": -1.0}, {"max_delay": -1.0}, {"delay": float("nan")}, {"max_delay": float("inf")},
+])
 def test_policy_validation(kwargs: dict[str, float]) -> None:
     """Nonsense numbers are refused at construction."""
     with pytest.raises(ValueError):
