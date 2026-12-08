@@ -91,6 +91,49 @@ def _replace(src: str, dst: Path) -> None:
             time.sleep(_REPLACE_RETRY_SECONDS * attempt)
 
 
+#: Open flags for reading an entry. O_NOFOLLOW refuses a symlink at open time
+#: (ELOOP), so the file read is the file checked; O_NONBLOCK keeps a FIFO
+#: swapped in after the check from blocking the open. Windows has neither;
+#: there the lstat() pre-check is the guard (creating a symlink needs a
+#: privilege there).
+_READ_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+
+
+def _read_entry(path: Path) -> Any:
+    """Parse one entry file, refusing anything but a bounded regular file.
+
+    Checks the path with ``lstat()``, opens it without following a symlink
+    where the OS allows, then checks the opened file again with ``fstat()``
+    and reads at most :data:`_MAX_ENTRY_BYTES`. The second check covers a
+    file swapped between the two steps.
+
+    Args:
+        path: The entry file.
+
+    Returns:
+        The parsed JSON value.
+
+    Raises:
+        FileNotFoundError: If the entry does not exist.
+        OSError: If it is not a regular file, is too large, is a symlink, or
+            cannot be read.
+        ValueError: If it is not valid UTF-8 JSON.
+        RecursionError: If the JSON nests too deeply.
+    """
+    pre = path.lstat()
+    if not stat.S_ISREG(pre.st_mode) or pre.st_size > _MAX_ENTRY_BYTES:
+        raise OSError("Cache entry is not a regular file of acceptable size")
+    fd = os.open(path, _READ_FLAGS)
+    with os.fdopen(fd, "rb") as fh:
+        opened = os.fstat(fh.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size > _MAX_ENTRY_BYTES:
+            raise OSError("Cache entry is not a regular file of acceptable size")
+        raw = fh.read(_MAX_ENTRY_BYTES + 1)
+    if len(raw) > _MAX_ENTRY_BYTES:
+        raise OSError("Cache entry grew past the size limit while being read")
+    return json.loads(raw.decode("utf-8"))
+
+
 def _utcnow() -> dt.datetime:
     """Return the current time as a timezone-aware UTC datetime.
 
@@ -200,11 +243,9 @@ class InspectionCache:
         if self.refresh:
             return None
         try:
-            path = self._path(order_number, serial)
-            entry_stat = path.lstat()
-            if not stat.S_ISREG(entry_stat.st_mode) or entry_stat.st_size > _MAX_ENTRY_BYTES:
+            if not self._dir_usable():
                 return None
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = _read_entry(self._path(order_number, serial))
             if data.get("version") != _ENTRY_VERSION:
                 return None
             if data.get("order_number") != order_number or data.get("serial") != serial:
@@ -222,6 +263,24 @@ class InspectionCache:
         if not fresh:
             return None
         return CachedInspection(download=download, ordered_by=ordered_by, fetched_at=fetched_at)
+
+    def _dir_usable(self) -> bool:
+        """Return whether the cache directory may be read from or pruned.
+
+        A symlinked directory is refused on every path, not only on write:
+        following one would read entries from, and let :meth:`prune` delete
+        files in, a directory the user never chose.
+
+        Returns:
+            False when the directory is missing or is a symlink.
+
+        Raises:
+            OSError: If the directory cannot be checked.
+        """
+        if self.directory.is_symlink():
+            log.debug("Ignoring symlinked inspection cache directory", path=str(self.directory))
+            return False
+        return self.directory.is_dir()
 
     def _ensure_dir(self) -> None:
         """Create a private cache directory without changing an existing one.
@@ -312,7 +371,7 @@ class InspectionCache:
         try:
             # Both calls can raise: is_dir() lets PermissionError through
             # before Python 3.14, and listing an unreadable directory fails.
-            if not self.directory.is_dir():
+            if not self._dir_usable():
                 return 0
             for path in self.directory.iterdir():
                 if re.fullmatch(r"\.[0-9a-f]{64}\.[a-zA-Z0-9_-]+\.tmp", path.name):
@@ -324,14 +383,11 @@ class InspectionCache:
                 if not re.fullmatch(r"[0-9a-f]{64}\.json", path.name):
                     continue
                 try:
-                    entry_stat = path.lstat()
-                    if not stat.S_ISREG(entry_stat.st_mode):
-                        continue
-                    if entry_stat.st_size > _MAX_ENTRY_BYTES:
-                        continue
-                    fetched_at = dt.datetime.fromisoformat(json.loads(path.read_text(encoding="utf-8"))["fetched_at"])
+                    fetched_at = dt.datetime.fromisoformat(_read_entry(path)["fetched_at"])
                     keep = fetched_at.tzinfo is not None and self._fresh(fetched_at)
-                except (PermissionError, OSError):
+                except OSError:
+                    # Not a regular file, oversized, a symlink, or unreadable:
+                    # leave it alone rather than delete something unexpected.
                     continue
                 except (ValueError, KeyError, TypeError, RecursionError):
                     keep = False

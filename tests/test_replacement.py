@@ -39,6 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import NameOID
 from pydantic import ValidationError
 
+from certinext import _inspection_cache
 from certinext import replacement as rp
 from certinext._config import ConfigError, replacement_criteria
 from certinext._inspection_cache import DEFAULT_MAX_AGE
@@ -1635,6 +1636,117 @@ def test_concurrent_puts_leave_only_whole_entries(tmp_path: Path) -> None:
     # Distinct keys never contend. On Windows a same-key write can still lose
     # to a replace in flight after retries, which costs only that write.
     assert cache.writes >= 8 * 20 + 1
+
+
+def _symlink_or_skip(link: Path, target: Path, *, directory: bool = False) -> None:
+    """Create a symlink, or skip the test where the OS won't (Windows without Developer Mode).
+
+    Args:
+        link: The link to create.
+        target: What it points to.
+        directory: Whether the target is a directory (matters on Windows).
+    """
+    try:
+        os.symlink(target, link, target_is_directory=directory)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create symlinks here: {exc}")
+
+
+def _fresh_entry(cache: rp.InspectionCache, order: str = "ORDER-1", serial: str = "S1") -> Path:
+    """Write one fresh entry and return its path.
+
+    Args:
+        cache: The cache to write into.
+        order: Order number.
+        serial: Serial number.
+
+    Returns:
+        The entry file.
+    """
+    cache.put(order, serial, {"certificatePem": "x"}, {"name": None, "email": None})
+    return cache._path(order, serial)
+
+
+def test_symlinked_cache_dir_is_never_read_or_pruned(tmp_path: Path) -> None:
+    """get() and prune() refuse a symlinked directory, like put(); prune must not delete in the target."""
+    real = tmp_path / "real"
+    real.mkdir()
+    t0 = dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc)
+    entry = _fresh_entry(rp.InspectionCache(real, clock=lambda: t0))
+    link = tmp_path / "link"
+    _symlink_or_skip(link, real, directory=True)
+
+    expired = rp.InspectionCache(link, clock=lambda: t0 + DEFAULT_MAX_AGE * 2)
+    assert rp.InspectionCache(link, clock=lambda: t0).get("ORDER-1", "S1") is None
+    assert expired.prune() == 0
+    assert entry.is_file()
+    expired.put("ORDER-2", "S2", {}, {})
+    assert expired.writes == 0
+
+
+def test_symlinked_entry_is_a_miss_and_not_pruned(tmp_path: Path) -> None:
+    """An entry that is a symlink is neither read nor deleted (nor is its target)."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    target = _fresh_entry(rp.InspectionCache(elsewhere))
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    cache = rp.InspectionCache(cache_dir, clock=lambda: NOW + DEFAULT_MAX_AGE * 2)
+    _symlink_or_skip(cache._path("ORDER-1", "S1"), target)
+    assert cache.get("ORDER-1", "S1") is None
+    assert cache.prune() == 0
+    assert target.is_file()
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="O_NOFOLLOW is POSIX-only")
+def test_entry_swapped_for_symlink_after_check_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The open itself refuses a symlink, so passing the lstat() check is not enough (TOCTOU)."""
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({"fetched_at": NOW.isoformat()}), encoding="utf-8")
+    cache = rp.InspectionCache(tmp_path)
+    link = cache._path("ORDER-1", "S1")
+    _symlink_or_skip(link, target)
+    real_lstat = Path.lstat
+    # Simulate the swap: lstat() saw a regular file, open() meets a symlink.
+    monkeypatch.setattr(Path, "lstat", lambda self: real_lstat(target) if self == link else real_lstat(self))
+    with pytest.raises(OSError):
+        _inspection_cache._read_entry(link)
+    assert cache.get("ORDER-1", "S1") is None
+
+
+def test_oversized_entry_is_a_miss_and_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An entry over the size limit is never parsed, and prune() does not delete it."""
+    cache = rp.InspectionCache(tmp_path)
+    path = _fresh_entry(cache)
+    assert cache.get("ORDER-1", "S1") is not None
+    monkeypatch.setattr(_inspection_cache, "_MAX_ENTRY_BYTES", path.stat().st_size - 1)
+    assert cache.get("ORDER-1", "S1") is None
+    assert cache.prune() == 0
+    assert path.is_file()
+
+
+def test_opened_entry_is_checked_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """fstat() on the opened file catches a swap or growth after the lstat() check."""
+    cache = rp.InspectionCache(tmp_path)
+    _fresh_entry(cache)
+    real_fstat = os.fstat
+
+    def grown(fd: int) -> os.stat_result:
+        """Report the opened file as larger than the limit."""
+        st = list(real_fstat(fd))
+        st[6] = _inspection_cache._MAX_ENTRY_BYTES + 1  # st_size
+        return os.stat_result(st)
+
+    monkeypatch.setattr(_inspection_cache.os, "fstat", grown)
+    assert cache.get("ORDER-1", "S1") is None
+
+
+def test_non_regular_entry_is_a_miss(tmp_path: Path) -> None:
+    """A directory where an entry should be is a miss and survives pruning."""
+    cache = rp.InspectionCache(tmp_path)
+    cache._path("ORDER-1", "S1").mkdir()
+    assert cache.get("ORDER-1", "S1") is None
+    assert cache.prune() == 0
 
 
 # ---------------------------------------------------------------------------
