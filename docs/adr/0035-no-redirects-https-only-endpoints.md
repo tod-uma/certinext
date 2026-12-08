@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-08
 ---
 
@@ -59,9 +59,9 @@ raised both points.
 - `tests/test_client.py::test_client_does_not_follow_redirects` and the
   endpoint-validation tests; `tests/test_api_error_message.py` pins the
   redirect message and the query/fragment stripping.
-- Before this ADR is accepted, run a sandbox healthcheck and a read-only
-  production healthcheck from the branch. A redirect on any probed path
-  would show up there as a 3xx failure.
+- 2026-12-08: a sandbox healthcheck and a read-only production
+  healthcheck from the branch both passed 15/15. A redirect on any probed
+  path would have shown up there as a 3xx failure.
 
 ## Pros and cons of the options
 
