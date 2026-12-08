@@ -973,7 +973,9 @@ the list still prints.
 #### Arguments
 
 ```
---status STATUS   Filter the orders report by status (for example, issued or expired)
+--status STATUS   Filter the orders report by order status: issued, revoked, expired,
+                  cancelled, rejected or pending-approval (the vendor rejects others,
+                  such as pending-dcv, with 422)
 --json            Output raw JSON instead of tabular format
 --csv             Output CSV instead of tabular format
 -o, --output FILE Write the table, JSON, or CSV to FILE (UTF-8) instead of stdout
@@ -2779,8 +2781,8 @@ order.reissue("rekey", csr=new_csr_pem)     # reissue with a new key
 ```
 
 The vendor specifications document draft cancellation by **request ID**.
-The legacy `order.reject()` method addresses an order ID. Support for that
-route is unverified (issue #37).
+The `order.reject()` method addresses an order ID through a route the spec
+does not document. Support for that route is unverified (issue #37).
 
 > **A reissue creates a new order.** It does not modify the order you call it
 > on. The API derives a fresh order from the original (`<orderId>` →

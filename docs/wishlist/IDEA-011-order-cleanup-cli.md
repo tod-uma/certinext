@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Created:** 2026-08-07
-- **Updated:** 2026-08-07
+- **Updated:** 2026-12-08
 
 ## Context
 
@@ -44,7 +44,7 @@ GETs, 2026-08-07):
   for it.
 - So the report row → cancellable order path needs no new endpoint work.
   `cancel()` and `revoke()` already exist on the order model. Draft cancellation
-  requires a request ID; the legacy order rejection route is unverified (#37).
+  requires a request ID; the undocumented order rejection route is unverified (#37).
 
 Sketch:
 

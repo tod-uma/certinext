@@ -758,7 +758,7 @@ class SslOrder(CertiNextModel):
         )
 
     def reject(self) -> dict[str, Any]:
-        """Call the legacy order rejection route (vendor support unverified, issue #37).
+        """Call the undocumented order rejection route (vendor support unverified, issue #37).
 
         The documented draft cancellation route requires a request ID.
 

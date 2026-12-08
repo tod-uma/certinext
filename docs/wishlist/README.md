@@ -29,10 +29,10 @@ a terminal state. Numbering is sequential and never reused.
 | [IDEA-008](IDEA-008-root-level-cli-option-set.md) | Root-level (shared) CLI option set instead of per-command repetition | ADR [0009](../adr/0009-root-callback-for-shared-cli-options.md) | #23 | 2026-07-22 |
 | [IDEA-009](IDEA-009-syslog-aware-logging.md) | Syslog/journald-aware logging mode (drop redundant timestamp/pid) | ADR [0010](../adr/0010-log-mode-tri-state-for-syslog-aware-output.md) | #24 | 2026-07-23 |
 | [IDEA-010](IDEA-010-windows-ci-runner.md) | Windows CI runner leg | Proposed | #25 | 2026-08-04 |
-| [IDEA-011](IDEA-011-order-cleanup-cli.md) | `orders cleanup` CLI command for cancelling stale orders | Proposed | #26 | 2026-08-07 |
+| [IDEA-011](IDEA-011-order-cleanup-cli.md) | `orders cleanup` CLI command for cancelling stale orders | Proposed | #26 | 2026-12-08 |
 | [IDEA-012](IDEA-012-retire-chain-normalization-default.md) | Revisit whether chain normalization should stay on by default | Proposed | #30 | 2026-08-19 |
 | [IDEA-013](IDEA-013-enforce-ruff-format.md) | Run `ruff format` and enforce it in CI | Proposed | #33 | 2026-08-26 |
 | [IDEA-014](IDEA-014-clm-certificate-report-access.md) | Request read-only CLM (v3) API access (audit logs, users/roles, API credentials, orders, certificate report) | Proposed | #35 | 2026-10-21 |
-| [IDEA-015](IDEA-015-list-certificates-status-values.md) | `list-certificates --status` help advertises values that return 422 | Proposed | #36 | 2026-10-21 |
+| [IDEA-015](IDEA-015-list-certificates-status-values.md) | `list-certificates --status` help advertises values that return 422 | Proposed | #36 | 2026-12-08 |
 | [IDEA-016](IDEA-016-powershell-completion-env-leak.md) | Interrupted PowerShell tab completion leaves certinext silently doing nothing | Proposed | #41 | 2026-11-16 |
 | [IDEA-017](IDEA-017-vendor-correlation-id.md) | Show the vendor's `x-correlation-id` in API errors and logs | ADR [0032](../adr/0032-vendor-correlation-id-on-errors-and-debug-log.md) | #45 | 2026-11-25 |
