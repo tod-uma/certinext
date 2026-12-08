@@ -45,6 +45,29 @@ def _vendor_correlation_id(response: httpx.Response | None) -> str | None:
     return response.headers.get(_VENDOR_CORRELATION_HEADER) or None
 
 
+def _redirect_target(response: httpx.Response | None) -> str | None:
+    """Return where a 3xx response pointed, without its query or fragment.
+
+    The client never follows redirects (ADR 0035), so the ``Location``
+    header is the only clue to why a request "failed" with a 3xx. The query
+    and fragment are dropped because a redirect URL can carry tokens.
+
+    Args:
+        response: The HTTP response, or None.
+
+    Returns:
+        ``scheme://host/path`` (or the relative path) from ``Location``, or
+        None when there is no response, it isn't a 3xx, or it has no
+        ``Location`` header.
+    """
+    if response is None or not 300 <= response.status_code < 400:
+        return None
+    location = response.headers.get("location")
+    if not location:
+        return None
+    return location.split("#", 1)[0].split("?", 1)[0] or None
+
+
 def _truncate(text: str, limit: int = _MAX_BODY_CHARS) -> str:
     """Shorten ``text`` to ``limit`` characters, saying how much was cut.
 
@@ -113,8 +136,10 @@ class CertiNextAPIError(Exception):
         Checks RFC 7807 fields (``detail``, ``title``) first, then Spring Boot
         fields (``error``, ``message``). Appends ``path`` when present so
         404/405 responses identify the missing endpoint. Falls back to the
-        body itself, capped at 500 characters, and ends with the vendor's
-        correlation ID when the response had one.
+        body itself, capped at 500 characters. A 3xx names its ``Location``
+        (query and fragment dropped), since the client never follows
+        redirects. Ends with the vendor's correlation ID when the response
+        had one.
         """
         if isinstance(self.body, dict):
             message = (
@@ -129,6 +154,9 @@ class CertiNextAPIError(Exception):
                 message = f"{message} ({path})"
         else:
             message = _truncate(str(self.body))
+        target = _redirect_target(self.response)
+        if target:
+            message = f"{message} (redirect to {target}, not followed)".lstrip()
         vendor_id = self.vendor_correlation_id
         if vendor_id:
             message = f"{message} [{_VENDOR_CORRELATION_HEADER}: {vendor_id}]"

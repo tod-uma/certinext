@@ -267,6 +267,7 @@ class CertiNextClient:
         self.retry = retry
         # Do not allow a server response to change the destination of an
         # authenticated request without the caller selecting that route.
+        # A 3xx raises CertiNextAPIError naming its Location (ADR 0035).
         self._session = httpx.Client(
             timeout=self.timeout,
             follow_redirects=False,
