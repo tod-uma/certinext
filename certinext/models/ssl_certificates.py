@@ -57,15 +57,18 @@ RevocationReason = Literal[
     "certificate-hold",
     "remove-from-crl",
     "aa-compromise",
+    "superseded",
+    # Legacy camelCase aliases, translated to the kebab-case wire values on send.
     "keyCompromise",
     "cACompromise",
     "affiliationChanged",
-    "superseded",
     "cessationOfOperation",
 ]
 """Valid ``reason`` values accepted by :meth:`SslOrder.revoke`.
 
-Maps to the RFC 5280 CRL reason code extensions supported by CertiNext.
+Maps to the RFC 5280 CRL reason code extensions supported by CertiNext. The
+kebab-case values are the API's own spelling; the camelCase entries are legacy
+aliases kept for compatibility and translated before the request is sent.
 """
 
 

@@ -2776,7 +2776,7 @@ Revocation reasons use wire spellings such as `key-compromise` and
 ```python
 order.cancel("duplicate order")             # cancel an in-progress order (reason required)
 order.reject()                              # reject a draft order
-order.revoke(reason="keyCompromise")        # revoke an issued certificate
+order.revoke(reason="key-compromise")       # revoke an issued certificate
 order.reissue("rekey", csr=new_csr_pem)     # reissue with a new key
 ```
 
