@@ -51,7 +51,7 @@ from typing import Any, Literal, NoReturn
 import structlog
 
 import certinext
-from certinext._config import ConfigError, InvalidEndpointError, connection_config
+from certinext._config import ConfigError, InvalidEndpointError, config_path, connection_config
 from certinext._keyring import keyring_available, no_keyring_help
 from certinext.client import _validate_endpoint
 from certinext.exceptions import CertiNextAPIError, CertiNextAuthError
@@ -269,12 +269,14 @@ def resolve_connection(
     cfg_base = conn.get("base_url")
     cfg_token = conn.get("token_url")
 
+    from_config: set[str] = set()
     if base_url is not None:
         resolved_base = base_url  # explicit CLI value wins
     elif cli_sandbox:
         resolved_base = certinext.SANDBOX_BASE_URL
     elif cfg_base is not None:
         resolved_base = str(cfg_base)
+        from_config.add("base_url")
     elif cfg_sandbox:
         resolved_base = certinext.SANDBOX_BASE_URL
     else:
@@ -293,10 +295,12 @@ def resolve_connection(
         resolved_token = _derive_token_url(base_url)
     elif cfg_token is not None:
         resolved_token = str(cfg_token)
+        from_config.add("token_url")
     elif cfg_base is not None:
         # Same derivation for a stored base_url. `setup defaults` writes the
         # two together, so this mainly covers a hand-edited config file.
         resolved_token = _derive_token_url(str(cfg_base))
+        from_config.add("token_url")
     elif cfg_sandbox:
         resolved_token = certinext.SANDBOX_TOKEN_URL
     else:
@@ -308,7 +312,10 @@ def resolve_connection(
         try:
             _validate_endpoint(value, name)
         except ValueError as exc:
-            raise InvalidEndpointError(str(exc)) from exc
+            where = ""
+            if name in from_config:
+                where = f" (from the config file {config_path()}; fix it there, or pass --base-url to override)"
+            raise InvalidEndpointError(f"{exc}{where}") from exc
 
     # Only the bare CLI flag auto-selects the 'sandbox' keyring profile; a
     # named profile with sandbox = true keeps its own credentials.

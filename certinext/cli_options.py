@@ -155,7 +155,9 @@ def connect(
         SystemExit: With status 2 if the config file cannot be parsed, or
             names a connection destination that does not resolve to a host,
             and no explicit endpoint was given -- rather than defaulting to
-            production.
+            production. Also with status 2 if the resolved ``base_url`` or
+            ``token_url``, explicit or from the config file, is not an
+            absolute HTTPS URL without query or fragment (ADR 0035).
     """
     try:
         conn = resolve_connection(
