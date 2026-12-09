@@ -44,7 +44,7 @@ from typing import Annotated, Optional
 import typer
 
 import certinext
-from certinext._config import ConfigError
+from certinext._config import ConfigError, InvalidEndpointError
 from certinext.cli_support import LogFormat, LogMode, build_session, resolve_connection
 from certinext.session import CertiNextSession
 
@@ -155,12 +155,19 @@ def connect(
         SystemExit: With status 2 if the config file cannot be parsed, or
             names a connection destination that does not resolve to a host,
             and no explicit endpoint was given -- rather than defaulting to
-            production.
+            production. Also with status 2 if the resolved ``base_url`` or
+            ``token_url``, explicit or from the config file, is not an
+            absolute HTTPS URL without query or fragment (ADR 0035).
     """
     try:
         conn = resolve_connection(
             profile=profile, sandbox=sandbox, base_url=base_url, token_url=token_url,
         )
+    except InvalidEndpointError as exc:
+        # A bad endpoint is never silently replaced by production, so the
+        # fallback advice below does not apply.
+        print(f"Error: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     except ConfigError as exc:
         # Matches issue-cert's exit 2 for a bad config, and keeps the guard in
         # resolve_connection from surfacing as a bare traceback (the CLI app

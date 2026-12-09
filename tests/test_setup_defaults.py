@@ -180,6 +180,17 @@ def test_prompt_menu_custom_url(monkeypatch: pytest.MonkeyPatch) -> None:
     assert live == (custom, f"{custom}/oauth/token", False)
 
 
+@pytest.mark.parametrize("custom", ["http://my-region-api.certinext.io", "https://my-region-api.certinext.io?"])
+def test_prompt_menu_custom_url_refuses_invalid_endpoint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], custom: str
+) -> None:
+    """A custom URL every command would refuse is never stored (ADR 0035)."""
+    _mock_input(monkeypatch, "6", custom)
+    values, cleared, live = _prompt_endpoint({})
+    assert (values, cleared, live) == ({}, [], None)
+    assert "must be an absolute HTTPS URL" in capsys.readouterr().err
+
+
 def test_prompt_menu_empty_keeps_current(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pressing Enter accepts the current selection without a config change."""
     _mock_input(monkeypatch, "")  # default index points at current sandbox

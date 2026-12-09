@@ -52,6 +52,7 @@ from certinext.cli_support import (
     build_session,
     resolve_connection,
 )
+from certinext.client import _validate_endpoint
 from certinext.exceptions import CertiNextAPIError
 
 # Post-type fields in display order:
@@ -280,11 +281,16 @@ def _prompt_endpoint(
     entered = input(f"Custom base URL{hint}: ").strip() or cur_custom
     if not entered:
         return {}, [], None
-    if not entered.startswith(("http://", "https://")):
-        print("  Must be an http(s) URL; keeping current.", file=sys.stderr)
+    base = entered.rstrip("/")
+    try:
+        # The same check every command applies when it connects (ADR 0035),
+        # so setup never stores a URL that would then be refused.
+        _validate_endpoint(base, "base_url")
+        _validate_endpoint(_derive_token_url(base), "token_url")
+    except ValueError as exc:
+        print(f"  {exc}; keeping current.", file=sys.stderr)
         return {}, [], None
     values, cleared = _endpoint_url(entered, None, current)
-    base = entered.rstrip("/")
     return values, cleared, (base, _derive_token_url(base), False)
 
 
