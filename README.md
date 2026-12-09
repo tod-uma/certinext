@@ -1785,10 +1785,14 @@ always take precedence over the `sandbox` flag.
 The session obtains and caches an OAuth 2.0 bearer token automatically, refreshing it before it expires.
 
 `base_url` and `token_url` must be absolute `https://` URLs with no query
-string or fragment; anything else raises `ValueError` when the session is
-created. The client never follows redirects, so a response cannot re-route an
-authenticated request: a 3xx raises `CertiNextAPIError`, and its message names
-the `Location` target with the query and fragment dropped
+string or fragment (not even a bare `?` or `#`); anything else raises
+`ValueError` when the session is created. The CLI reports a bad endpoint,
+from `--base-url`/`--token-url` or the config file, as `Error: ...` and exits
+2. The client never follows redirects, so a response cannot re-route an
+authenticated request. A 3xx from an API call raises `CertiNextAPIError`,
+whose message names the `Location` target (when the response has one) with
+its query and fragment dropped; a 3xx from the token endpoint raises
+`CertiNextAuthError`
 ([ADR 0035](docs/adr/0035-no-redirects-https-only-endpoints.md)).
 
 A session holds an HTTP connection pool. Use it as a context manager, or call
@@ -2861,11 +2865,13 @@ message field (a proxy's HTML error page, say), `str(exc)` quotes at most 500
 characters of it; `.body` always holds the whole value
 ([ADR 0032](docs/adr/0032-vendor-correlation-id-on-errors-and-debug-log.md)).
 
-Some errors are raised before any request is sent. An id that goes into a
-URL path (an order, domain or role id, for example) must be one opaque path
-segment: an empty value, `.` or `..`, or one containing `/`, `?`, `#`, `\`,
-`%`, `;`, whitespace or a control character raises `ValueError`. Ids are
-otherwise sent unchanged, without percent-encoding.
+Some errors are raised before any request is sent. An id you pass that goes
+into a URL path (an order, domain or role id, for example) must be one opaque
+path segment: an empty value, `.` or `..`, or one containing `/`, `?`, `#`,
+`\`, `%`, `;`, an ASCII space or an ASCII control character raises
+`ValueError`. The library does not escape ids; the HTTP client still
+percent-encodes characters that are not allowed in a URL path, such as
+non-ASCII letters.
 
 Since 1.0, `CertiNextAPIError` subclasses plain `Exception` — deliberately
 *not* the HTTP library's error type — so API errors and transport failures
