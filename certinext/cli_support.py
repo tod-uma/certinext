@@ -51,8 +51,9 @@ from typing import Any, Literal, NoReturn
 import structlog
 
 import certinext
-from certinext._config import ConfigError, connection_config
+from certinext._config import ConfigError, InvalidEndpointError, connection_config
 from certinext._keyring import keyring_available, no_keyring_help
+from certinext.client import _validate_endpoint
 from certinext.exceptions import CertiNextAPIError, CertiNextAuthError
 from certinext.settings import CertiNextSettings
 
@@ -231,6 +232,10 @@ def resolve_connection(
             failure would mean falling back to the production endpoint. A
             config failure that cannot select production is logged as a
             warning instead.
+        InvalidEndpointError: If the resolved ``base_url`` or ``token_url``
+            is not an absolute ``https://`` URL without query or fragment
+            (ADR 0035), whether it came from an argument or the config file.
+            A :exc:`ConfigError` and a :exc:`ValueError`.
     """
     cli_sandbox = bool(sandbox)
 
@@ -296,6 +301,14 @@ def resolve_connection(
         resolved_token = certinext.SANDBOX_TOKEN_URL
     else:
         resolved_token = certinext.TOKEN_URL
+
+    # Check here, not only in the client, so the CLI can report a bad endpoint
+    # as a config error instead of a traceback from build_session.
+    for name, value in (("base_url", resolved_base), ("token_url", resolved_token)):
+        try:
+            _validate_endpoint(value, name)
+        except ValueError as exc:
+            raise InvalidEndpointError(str(exc)) from exc
 
     # Only the bare CLI flag auto-selects the 'sandbox' keyring profile; a
     # named profile with sandbox = true keeps its own credentials.

@@ -21,6 +21,7 @@ import pytest
 import certinext
 from certinext._config import (
     ConfigError,
+    InvalidEndpointError,
     config_defaults,
     config_path,
     connection_config,
@@ -572,6 +573,23 @@ def test_invalid_profile_endpoint_with_sandbox_flag_still_resolves(cfg_file: Pat
     args = _resolved_args(profile="sandbox", sandbox=True)
     assert args.base_url == certinext.SANDBOX_BASE_URL
     assert args.token_url == certinext.SANDBOX_TOKEN_URL
+
+
+@pytest.mark.parametrize("base_url", ["http://example.invalid", "https://example.invalid?"])
+def test_invalid_cli_base_url_is_a_config_error(cfg_file: Path, base_url: str) -> None:
+    """A bad --base-url fails in resolve_connection, so the CLI can report it cleanly (ADR 0035)."""
+    with pytest.raises(InvalidEndpointError, match="base_url must be an absolute HTTPS URL") as excinfo:
+        resolve_connection(base_url=base_url)
+    # Still a ValueError, which build_session raised for it before.
+    assert isinstance(excinfo.value, ValueError)
+    assert isinstance(excinfo.value, ConfigError)
+
+
+def test_invalid_stored_base_url_is_a_config_error(cfg_file: Path) -> None:
+    """A stored base_url with an empty query is refused, and so is the token URL derived from it."""
+    cfg_file.write_text('[defaults]\nbase_url = "https://example.invalid?"\n', encoding="utf-8")
+    with pytest.raises(InvalidEndpointError, match="base_url"):
+        resolve_connection()
 
 
 def test_profile_sandbox_overrides_default_custom_endpoint(cfg_file: Path) -> None:

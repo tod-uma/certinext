@@ -58,7 +58,15 @@ def test_client_context_closes_connection_pool() -> None:
     transport.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize("token_url", ["http://example.invalid/oauth/token", "https://example.invalid/t?x=1"])
+@pytest.mark.parametrize(
+    "token_url",
+    [
+        "http://example.invalid/oauth/token",
+        "https://example.invalid/t?x=1",
+        "https://example.invalid/oauth/token?",
+        "https://example.invalid/oauth/token#",
+    ],
+)
 def test_client_rejects_insecure_or_malformed_token_url(token_url: str) -> None:
     """OAuth credentials must be sent only to a validated HTTPS endpoint."""
     with pytest.raises(ValueError):

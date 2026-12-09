@@ -154,6 +154,9 @@ class TestSessionFactory:
             "https://example.invalid?q=1",
             "https://example.invalid#x",
             " https://example.invalid",
+            "https://example.invalid?",
+            "https://example.invalid#",
+            "https://example.invalid/?",
         ],
     )
     def test_rejects_invalid_base_url(self, base_url: str) -> None:

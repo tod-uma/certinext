@@ -28,7 +28,7 @@ import typer
 from typer.testing import CliRunner
 
 from certinext import cli_options
-from certinext._config import ConfigError
+from certinext._config import ConfigError, InvalidEndpointError
 from certinext.cli import _shared
 
 runner = CliRunner()
@@ -131,6 +131,23 @@ def test_connect_chains_resolve_and_build(monkeypatch: pytest.MonkeyPatch) -> No
     assert seen["build"] == {
         "account_number": "acct", "client_secret": "sec", "scope": "s", "prompt": False,
     }
+
+
+def test_connect_renders_invalid_endpoint_as_exit_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bad --base-url exits 2 with one error line, without the production-fallback advice."""
+    def fake_resolve(**_kwargs: Any) -> object:
+        raise InvalidEndpointError("base_url must be an absolute HTTPS URL without query or fragment")
+
+    monkeypatch.setattr(cli_options, "resolve_connection", fake_resolve)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli_options.connect(base_url="http://example.invalid")
+
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert err == "Error: base_url must be an absolute HTTPS URL without query or fragment\n"
 
 
 def test_connect_renders_config_error_as_exit_2(

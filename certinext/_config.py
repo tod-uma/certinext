@@ -102,6 +102,17 @@ class ConfigError(Exception):
     """Raised when the config file exists but cannot be parsed or is invalid."""
 
 
+class InvalidEndpointError(ConfigError, ValueError):
+    """Raised when a resolved ``base_url`` or ``token_url`` is not a usable endpoint.
+
+    Endpoints must be absolute ``https://`` URLs without query or fragment
+    (ADR 0035). The value may come from the command line or the config file.
+    A :exc:`ConfigError`, so the CLI reports it like any other configuration
+    problem (exit 2), and a :exc:`ValueError`, which is what
+    :func:`certinext.cli_support.build_session` raised for it before.
+    """
+
+
 def config_path() -> Path:
     """Return the path of the certinext config file.
 

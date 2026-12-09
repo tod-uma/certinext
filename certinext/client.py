@@ -52,11 +52,29 @@ _PATH_FORBIDDEN = frozenset("?#\\%;")
 
 
 def _validate_endpoint(url: str, name: str) -> str:
-    """Require an absolute HTTPS endpoint without query or fragment."""
+    """Require an absolute HTTPS endpoint without query or fragment.
+
+    A bare ``?`` or ``#`` is refused too, although :func:`urlsplit` reports
+    an empty query or fragment for it: request paths are appended to
+    ``base_url``, so ``https://host?`` would put every API path into the
+    query string (ADR 0035).
+
+    Args:
+        url: The endpoint URL to check.
+        name: The setting's name, used in the error message.
+
+    Returns:
+        ``url`` unchanged.
+
+    Raises:
+        ValueError: If the URL has surrounding whitespace or a control
+            character, is not an absolute ``https`` URL with a host, or
+            contains ``?`` or ``#``.
+    """
     if url != url.strip() or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
         raise ValueError(f"{name} contains whitespace or a control character")
     parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
+    if parts.scheme != "https" or not parts.hostname or "?" in url or "#" in url:
         raise ValueError(f"{name} must be an absolute HTTPS URL without query or fragment")
     return url
 
