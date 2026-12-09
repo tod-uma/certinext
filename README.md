@@ -1784,6 +1784,27 @@ always take precedence over the `sandbox` flag.
 
 The session obtains and caches an OAuth 2.0 bearer token automatically, refreshing it before it expires.
 
+`base_url` and `token_url` must be absolute `https://` URLs with no query
+string or fragment (not even a bare `?` or `#`); anything else raises
+`ValueError` when the session is created. The CLI reports a bad endpoint,
+from `--base-url`/`--token-url` or the config file, as `Error: ...` and exits
+2. The client never follows redirects, so a response cannot re-route an
+authenticated request. A 3xx from an API call raises `CertiNextAPIError`,
+whose message names the `Location` target (when the response has one) with
+its query and fragment dropped; a 3xx from the token endpoint raises
+`CertiNextAuthError`
+([ADR 0035](docs/adr/0035-no-redirects-https-only-endpoints.md)).
+
+A session holds an HTTP connection pool. Use it as a context manager, or call
+`sess.close()` when you are done, to release it:
+
+```python
+with certinext.session(
+    client_id="ACCOUNT_NUMBER", client_secret="CLIENT_SECRET"
+) as sess:
+    order = sess.ssl.get("ORDER-XXXXX")
+```
+
 ### Proxies and CA trust
 
 Both settings apply to every request, the OAuth token request included.
@@ -2844,6 +2865,14 @@ message field (a proxy's HTML error page, say), `str(exc)` quotes at most 500
 characters of it; `.body` always holds the whole value
 ([ADR 0032](docs/adr/0032-vendor-correlation-id-on-errors-and-debug-log.md)).
 
+Some errors are raised before any request is sent. An id you pass that goes
+into a URL path (an order, domain or role id, for example) must be one opaque
+path segment: an empty value, `.` or `..`, or one containing `/`, `?`, `#`,
+`\`, `%`, `;`, an ASCII space or an ASCII control character raises
+`ValueError`. The library does not escape ids; the HTTP client still
+percent-encodes characters that are not allowed in a URL path, such as
+non-ASCII letters.
+
 Since 1.0, `CertiNextAPIError` subclasses plain `Exception` — deliberately
 *not* the HTTP library's error type — so API errors and transport failures
 are separate hierarchies:
@@ -2873,7 +2902,13 @@ The OAuth token is fetched on the first API call and again before it expires,
 so a token failure can surface from any call. A token endpoint that answers
 with an error raises `CertiNextAuthError`: a `RuntimeError` (what it was before
 1.4.0rc9, so `except RuntimeError:` still works) with `.status_code`,
-`.transient` (502/503/504) and a one-line `.summary`. It is deliberately not a
+`.transient` (502/503/504), a one-line `.summary` without the response body,
+and `.body`: the token endpoint's parsed JSON object or raw response text,
+for diagnosing an OAuth failure. Scrub a copy before logging `.body`, since
+the endpoint may echo request details. When a 2xx token response is rejected
+(no usable `access_token`, or an invalid `expires_in`), its `access_token`,
+`refresh_token` and `id_token` values are already replaced by `"[REDACTED]"`
+in both `.body` and the message. It is deliberately not a
 `CertiNextAPIError`, because a handler that degrades one feature on an API
 error should not quietly carry on without a token. An unreachable token
 endpoint raises the `httpx` transport error, as before.
