@@ -60,8 +60,9 @@ does not accept.
    even though the spec does not require a cancel reason at all. No request
    with an explicitly blank or whitespace-only cancel reason has been
    recorded; the blank rule extends that observation rather than restating
-   it, and this ADR keeps it unchanged. The library refuses only what the spec
-   or an observed server rejection rules out.
+   it, and this ADR keeps it unchanged. Apart from that pre-existing cancel
+   rule, the library refuses only what the spec or an observed server
+   rejection rules out.
 2. **A reason the API makes optional stays optional**, and the docs say plainly
    that leaving it out leaves the reason to the **vendor** (today: reissue's
    `revoke_reason`). The library then sends no `revokeReason`. The spec
@@ -78,11 +79,11 @@ does not accept.
 
 - Good: the caller supplies every reason the API requires, and a missing one
   raises locally before any request is sent, so the library never writes a
-  reason into a CRL or audit record on its own. The one exception is by
-  design: an optional reason left out (reissue's `revoke_reason`) is left to
-  the vendor (outcome 2). Whether the live API would reject a reason-less
-  revoke or reissue is unverified (see below); cancel's `422` is the only
-  observed rejection.
+  reason into a CRL or audit record on its own. The one reason it does not
+  insist on is an optional one (reissue's `revoke_reason`): left out, it is
+  not sent and the vendor decides (outcome 2). Whether the live API would
+  reject a reason-less revoke or reissue is unverified (see below); cancel's
+  `422` is the only observed rejection.
 - Good: the rule settles future cases. A new required field the caller must
   decide gets no library default.
 - Bad: two stable methods changed behaviour within 1.x. These calls now raise
@@ -104,6 +105,7 @@ does not accept.
 `test_revoke_with_none_reason_raises`, `test_reissue_without_reason_raises`,
 `test_reissue_bad_reason_raises`, `test_reissue_blank_reason_is_sent_as_given`,
 `test_reissue_positional_reason_still_works`,
+`test_reissue_revoke_previous_without_revoke_reason`,
 and the pinned `cancel()` messages.
 
 ## Pros and cons of the options
