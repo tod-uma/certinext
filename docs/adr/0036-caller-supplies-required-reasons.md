@@ -11,9 +11,12 @@ The vendor spec requires a request body with `reason` for
 `POST /ssl-certificates/{orderId}/revoke` (`SslRevokeRequest`, an enum) and
 requires `mode` and `reason` for `POST /ssl-certificates/{orderId}/reissue`
 (`ReissueRequest`, free text, at most 500 characters). Through 1.4,
-`SslOrder.revoke()` sent no body at all when called without a reason, and its
+`SslOrder.revoke()` called without a reason sent no `reason`: a bare call sent
+no body at all, and `revoke(note=...)` sent only `{"note": ...}`. Its
 docstring promised an "API default (`unspecified`)" that was never verified.
-`SslOrder.reissue()` left `reason` out. Issue #51 records this.
+`SslOrder.reissue()` called without a reason (or with `None`) left `reason`
+out of the body, and it sent a reason longer than 500 characters unchecked.
+Issue #51 records this.
 
 A reason is not plumbing. A revocation reason ends up in CRLs and OCSP
 responses, and a reissue reason in the vendor's audit trail. Who decides what
@@ -40,7 +43,7 @@ does not accept.
   (the latter chosen).
 - For reissue's `revoke_reason`, which the spec makes optional: require it
   whenever `revoke_previous` is set, versus leave it optional and document
-  that the vendor picks the reason (the latter chosen).
+  that leaving it out leaves the reason to the vendor (the latter chosen).
 
 ## Decision outcome
 
@@ -51,13 +54,20 @@ does not accept.
    `reissue()` raises `ValueError` for a missing or over-long (more than 500
    characters) reason. A blank reissue reason is sent as given, because the
    schema allows one (`minLength: 0`) and no server rejection has been seen.
-   `cancel()` is stricter: it also refuses a blank reason, because the server
-   has been seen rejecting one (`422 Cancellation Remarks cannot be empty`)
-   even though the spec does not require a cancel reason at all. The library
-   refuses only what the spec or an observed server rejection rules out.
+   `cancel()` is stricter: it also refuses a blank reason, a rule it has had
+   since `bc9b0de`. That commit observed `422 Cancellation Remarks cannot be
+   empty` for a cancel posted with an empty body, so with the reason missing,
+   even though the spec does not require a cancel reason at all. No request
+   with an explicitly blank or whitespace-only cancel reason has been
+   recorded; the blank rule extends that observation rather than restating
+   it, and this ADR keeps it unchanged. The library refuses only what the spec
+   or an observed server rejection rules out.
 2. **A reason the API makes optional stays optional**, and the docs say plainly
-   that leaving it out lets the **vendor** choose (today: reissue's
-   `revoke_reason`).
+   that leaving it out leaves the reason to the **vendor** (today: reissue's
+   `revoke_reason`). The library then sends no `revokeReason`. The spec
+   declares no default, and its reissue description pairs
+   `revokePrevious=true` with a `revokeReason`, so what the vendor records in
+   that case is unverified.
 3. **Within 1.x, a call the vendor spec says cannot succeed may start raising
    instead of being sent.** This qualifies ADR 0028. It applies only to calls
    that violate the spec, and each one is listed in the release's tag
@@ -66,13 +76,22 @@ does not accept.
 
 ### Consequences
 
-- Good: what a CRL or audit record says is always the caller's choice, and
-  a reason-less call fails fast with a clear message instead of an opaque
-  vendor 400/422.
+- Good: the caller supplies every reason the API requires, and a missing one
+  raises locally before any request is sent, so the library never writes a
+  reason into a CRL or audit record on its own. The one exception is by
+  design: an optional reason left out (reissue's `revoke_reason`) is left to
+  the vendor (outcome 2). Whether the live API would reject a reason-less
+  revoke or reissue is unverified (see below); cancel's `422` is the only
+  observed rejection.
 - Good: the rule settles future cases. A new required field the caller must
   decide gets no library default.
-- Bad: two stable methods changed behaviour within 1.x. Mitigated: only calls
-  without a reason break, and no known consumer makes one.
+- Bad: two stable methods changed behaviour within 1.x. These calls now raise
+  instead of being sent (`TypeError` when `revoke()` gets no reason argument,
+  `ValueError` otherwise):
+  `revoke()` without a reason or with `None` (including `revoke(note=...)`
+  alone), `reissue()` without a reason or with `None`, and `reissue()` with a
+  reason longer than 500 characters. Each violates the spec. Mitigated: no
+  known consumer makes any of them, and the tag changelog lists them all.
 - Bad: `reissue(reason=None)` remains the declared default, so a type checker
   cannot catch a missing reissue reason. Only the runtime check does. That is
   the price of not breaking positional 1.4 calls.
@@ -111,7 +130,8 @@ and the pinned `cancel()` messages.
 - Good, because the caller would also decide the reason for the old
   certificate's revocation.
 - Bad, because the spec allows leaving it out, so this would break spec-valid
-  calls. Not chosen. The vendor default is documented instead.
+  calls. Not chosen. The docs say instead that leaving it out leaves the
+  reason to the vendor.
 
 ## More information
 
