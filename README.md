@@ -2778,8 +2778,10 @@ Each of these calls needs a reason, and the library never picks one for you
 (ADR 0036): leaving it out raises an error. For `revoke()`, pass
 `"unspecified"` when no specific reason applies. The one optional reason is
 reissue's `revoke_reason`, which the API itself makes optional: leave it out
-with `revoke_previous=True` and the **vendor** chooses the revocation reason
-for the previous certificate.
+with `revoke_previous=True` and the library sends no `revokeReason`, leaving
+the previous certificate's revocation reason to the **vendor**. The spec
+declares no default, and its reissue description pairs `revokePrevious` with a
+`revokeReason`, so pass one if the recorded reason matters to you.
 
 ```python
 order.cancel("duplicate order")                          # cancel an in-progress order

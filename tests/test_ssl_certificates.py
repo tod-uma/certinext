@@ -590,6 +590,18 @@ class TestSslOrderReissue:
         assert body["reason"] == "rotate"
         assert body["revokeReason"] == "privilege-withdrawn"
 
+    def test_reissue_revoke_previous_without_revoke_reason(self) -> None:
+        """revoke_reason stays optional and is never filled in by the library (ADR 0036)."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", csr="CSR-PEM", reason="rotate", revoke_previous=True)
+        assert mock_session.post.call_args.kwargs["json"] == {
+            "mode": "rekey",
+            "csr": "CSR-PEM",
+            "reason": "rotate",
+            "revokePrevious": True,
+        }
+
     def test_reissue_rekey_posts_with_csr(self) -> None:
         """reissue('rekey', csr=...) includes mode and csr in the body."""
         order, mock_session = self._make_order()
@@ -633,7 +645,7 @@ class TestSslOrderReissue:
     def test_reissue_without_reason_raises(self) -> None:
         """reissue() never invents a reason: leaving it out is refused (#51, ADR 0036)."""
         order, mock_session = self._make_order()
-        with pytest.raises(ValueError, match=r"reissue\(\) needs a non-empty reason"):
+        with pytest.raises(ValueError, match=r"^reissue\(\) needs a reason$"):
             order.reissue("rekey", csr="CSR-PEM")
         mock_session.post.assert_not_called()
 

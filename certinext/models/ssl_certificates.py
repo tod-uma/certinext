@@ -94,8 +94,9 @@ def _check_free_text_reason(method: str, reason: str | None, *, allow_blank: boo
         method: Name of the calling method, used in the error message.
         reason: The caller's reason.
         allow_blank: Whether an empty or whitespace-only reason may be sent.
-            ``False`` only where the server has been seen to reject one (cancel:
-            ``422 Cancellation Remarks cannot be empty``). Where the spec allows
+            ``False`` for cancel, whose server rejected a cancel sent without a
+            reason (``422 Cancellation Remarks cannot be empty``); refusing a
+            blank one too is the library's long-standing rule. Where the spec allows
             a blank value and no rejection has been observed (reissue), a blank
             reason is the caller's choice and is sent as given.
 
@@ -103,6 +104,8 @@ def _check_free_text_reason(method: str, reason: str | None, *, allow_blank: boo
         ValueError: If ``reason`` is ``None``, longer than 500 characters, or
             blank when ``allow_blank`` is ``False``.
     """
+    if allow_blank and reason is None:
+        raise ValueError(f"{method}() needs a reason")
     if reason is None or (not allow_blank and not reason.strip()):
         raise ValueError(f"{method}() needs a non-empty reason")
     if len(reason) > 500:
@@ -857,8 +860,11 @@ class SslOrder(CertiNextModel):
             revoke_reason: Revocation reason from :data:`ReissueRevocationReason` to
                 use when revoking the previous certificate. Only meaningful when
                 ``revoke_previous=True``. Optional because the API's schema makes
-                ``revokeReason`` optional: if you leave it out, the **vendor**
-                applies its own default reason to the revocation (ADR 0036).
+                ``revokeReason`` optional. If you leave it out, the library
+                sends no ``revokeReason`` and the revocation reason is left to
+                the **vendor**: the spec declares no default, and its reissue
+                description pairs ``revokePrevious=true`` with a
+                ``revokeReason``. Pass one to decide it yourself (ADR 0036).
             revoke_all_prior_reissues: When ``True``, revoke all previously
                 issued certificates in the reissue chain, not just the immediately
                 preceding one. Defaults to ``False``.
