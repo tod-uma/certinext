@@ -84,6 +84,34 @@ _LEGACY_REASON_NAMES = {
 }
 
 
+def _check_free_text_reason(method: str, reason: str | None, *, allow_blank: bool) -> None:
+    """Validate a required free-text ``reason`` before it is sent.
+
+    The library never supplies a reason on the caller's behalf (ADR 0036), and
+    the spec limits these reasons to 500 characters.
+
+    Args:
+        method: Name of the calling method, used in the error message.
+        reason: The caller's reason.
+        allow_blank: Whether an empty or whitespace-only reason may be sent.
+            ``False`` for cancel, whose server rejected a cancel sent without a
+            reason (``422 Cancellation Remarks cannot be empty``); refusing a
+            blank one too is the library's long-standing rule. Where the spec allows
+            a blank value and no rejection has been observed (reissue), a blank
+            reason is the caller's choice and is sent as given.
+
+    Raises:
+        ValueError: If ``reason`` is ``None``, longer than 500 characters, or
+            blank when ``allow_blank`` is ``False``.
+    """
+    if allow_blank and reason is None:
+        raise ValueError(f"{method}() needs a reason")
+    if reason is None or (not allow_blank and not reason.strip()):
+        raise ValueError(f"{method}() needs a non-empty reason")
+    if len(reason) > 500:
+        raise ValueError(f"{method}() reason must be at most 500 characters")
+
+
 class DcvChallenge(CertiNextModel):
     """DCV challenge for a single domain in an SSL order.
 
@@ -749,10 +777,7 @@ class SslOrder(CertiNextModel):
             ValueError: If ``reason`` is blank or longer than 500 characters.
             CertiNextAPIError: On a non-2xx API response. Provides ``.status_code`` and ``.body``.
         """
-        if not reason.strip():
-            raise ValueError("cancel() needs a non-empty reason")
-        if len(reason) > 500:
-            raise ValueError("cancel() reason must be at most 500 characters")
+        _check_free_text_reason("cancel", reason, allow_blank=False)
         return self._require_client().post(
             f"{_SSL_BASE}/{self.order_id}/cancel", json={"reason": reason}
         )
@@ -772,32 +797,37 @@ class SslOrder(CertiNextModel):
 
     def revoke(
         self,
-        reason: RevocationReason | None = None,
+        reason: RevocationReason,
         note: str | None = None,
     ) -> dict[str, Any]:
         """Revoke this issued certificate.
 
         Args:
-            reason: Revocation reason from :data:`RevocationReason`. If ``None``,
-                the API default (``"unspecified"``) is used.
+            reason: Revocation reason from :data:`RevocationReason`. Required
+                (ADR 0036): the API's ``SslRevokeRequest`` schema requires it,
+                and the library does not choose one for you. Pass ``"unspecified"``
+                when no specific reason applies.
             note: Optional free-text note to record with the revocation.
 
         Returns:
             Raw API response dict.
 
         Raises:
+            ValueError: If ``reason`` is ``None`` or is reserved for reissue
+                (``privilege-withdrawn``).
             CertiNextAPIError: On a non-2xx API response. Provides ``.status_code`` and ``.body``.
-            ValueError: If the reason is reserved for reissue.
         """
-        body: dict[str, Any] = {}
-        if reason is not None:
-            wire_reason = _LEGACY_REASON_NAMES.get(reason, reason)
-            if wire_reason == "privilege-withdrawn":
-                raise ValueError("privilege-withdrawn is supported only during reissue")
-            body["reason"] = wire_reason
+        if reason is None:
+            raise ValueError(
+                "revoke() needs a reason; pass 'unspecified' if no specific reason applies"
+            )
+        wire_reason = _LEGACY_REASON_NAMES.get(reason, reason)
+        if wire_reason == "privilege-withdrawn":
+            raise ValueError("privilege-withdrawn is supported only during reissue")
+        body: dict[str, Any] = {"reason": wire_reason}
         if note is not None:
             body["note"] = note
-        return self._require_client().post(f"{_SSL_BASE}/{self.order_id}/revoke", json=body or None)
+        return self._require_client().post(f"{_SSL_BASE}/{self.order_id}/revoke", json=body)
 
     def reissue(
         self,
@@ -818,13 +848,23 @@ class SslOrder(CertiNextModel):
             csr: PEM-encoded CSR. Required when ``mode="rekey"``.
             additional_domains: List of additional domain names to add as SANs.
                 Required when ``mode="update-sans"``.
-            reason: Optional free-text reason for the reissue (e.g.
-                ``"Key rotation"``).
+            reason: Free-text reason for the reissue (e.g. ``"Key rotation"``),
+                at most 500 characters. Required (ADR 0036): the API's
+                ``ReissueRequest`` schema requires it and the library does not
+                invent one, so leaving it out raises ``ValueError``. A blank
+                string is sent as given (the schema allows it). It
+                keeps its 1.4 position and ``None`` default only so existing
+                positional calls that pass a reason keep working.
             revoke_previous: When ``True``, revoke the currently-issued
                 certificate as part of this reissue. Defaults to ``False``.
             revoke_reason: Revocation reason from :data:`ReissueRevocationReason` to
                 use when revoking the previous certificate. Only meaningful when
-                ``revoke_previous=True``.
+                ``revoke_previous=True``. Optional because the API's schema makes
+                ``revokeReason`` optional. If you leave it out, the library
+                sends no ``revokeReason`` and the revocation reason is left to
+                the **vendor**: the spec declares no default, and its reissue
+                description pairs ``revokePrevious=true`` with a
+                ``revokeReason``. Pass one to decide it yourself (ADR 0036).
             revoke_all_prior_reissues: When ``True``, revoke all previously
                 issued certificates in the reissue chain, not just the immediately
                 preceding one. Defaults to ``False``.
@@ -844,9 +884,11 @@ class SslOrder(CertiNextModel):
             with :meth:`SslAccessor.get` using the returned ``orderId``.
 
         Raises:
-            ValueError: If required arguments for the selected ``mode`` are missing.
+            ValueError: If required arguments for the selected ``mode`` are
+                missing, or ``reason`` is ``None`` or longer than 500 characters.
             CertiNextAPIError: On a non-2xx API response. Provides ``.status_code`` and ``.body``.
         """
+        _check_free_text_reason("reissue", reason, allow_blank=True)
         if mode == "rekey" and csr is None:
             raise ValueError("csr is required when mode='rekey'")
         if mode == "update-sans" and additional_domains is None:
@@ -856,8 +898,7 @@ class SslOrder(CertiNextModel):
             body["csr"] = csr
         if additional_domains is not None:
             body["additionalDomains"] = additional_domains
-        if reason is not None:
-            body["reason"] = reason
+        body["reason"] = reason
         if revoke_previous:
             body["revokePrevious"] = True
         if revoke_reason is not None:

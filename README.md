@@ -2774,10 +2774,19 @@ Revocation reasons use wire spellings such as `key-compromise` and
 `certificate-hold`. Earlier camelCase spellings are translated when sent.
 `privilege-withdrawn` is available only as the `revoke_reason` on reissue.
 
+Each of these calls needs a reason, and the library never picks one for you
+(ADR 0036): leaving it out raises an error. For `revoke()`, pass
+`"unspecified"` when no specific reason applies. The one optional reason is
+reissue's `revoke_reason`, which the API itself makes optional: leave it out
+with `revoke_previous=True` and the library sends no `revokeReason`, leaving
+the previous certificate's revocation reason to the **vendor**. The spec
+declares no default, and its reissue description pairs `revokePrevious` with a
+`revokeReason`, so pass one if the recorded reason matters to you.
+
 ```python
-order.cancel("duplicate order")             # cancel an in-progress order (reason required)
-order.revoke(reason="key-compromise")       # revoke an issued certificate
-order.reissue("rekey", csr=new_csr_pem)     # reissue with a new key
+order.cancel("duplicate order")                          # cancel an in-progress order
+order.revoke("key-compromise")                           # revoke an issued certificate
+order.reissue("rekey", csr=new_csr_pem, reason="Key rotation")  # reissue with a new key
 ```
 
 The vendor specifications document draft cancellation by **request ID**.
@@ -2790,7 +2799,7 @@ does not document. Support for that route is unverified (issue #37).
 > `orderId` — so track the reissue on that, not on the order you called against:
 >
 > ```python
-> result = order.reissue("rekey", csr=new_csr_pem)
+> result = order.reissue("rekey", csr=new_csr_pem, reason="Key rotation")
 > reissued = sess.ssl.get(result["orderId"])   # the reissue lives here
 > # order.refresh() would poll the ORIGINAL order and never show the reissue
 > ```

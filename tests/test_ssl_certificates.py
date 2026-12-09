@@ -499,12 +499,23 @@ class TestSslOrderLifecycleMethods:
         _, kwargs = mock_session.post.call_args
         assert kwargs["json"] == {"reason": "duplicate order"}
 
-    @pytest.mark.parametrize("reason", ["", "   ", "x" * 501])
-    def test_cancel_rejects_invalid_reason_without_calling_api(self, reason: str) -> None:
-        """cancel() raises ValueError for a blank or oversized reason, before any request."""
+    @pytest.mark.parametrize(
+        ("reason", "message"),
+        [
+            ("", "cancel() needs a non-empty reason"),
+            ("   ", "cancel() needs a non-empty reason"),
+            ("x" * 501, "cancel() reason must be at most 500 characters"),
+        ],
+    )
+    def test_cancel_rejects_invalid_reason_without_calling_api(self, reason: str, message: str) -> None:
+        """cancel() raises ValueError for a blank or oversized reason, before any request.
+
+        The exact messages are pinned: they predate the shared reason check.
+        """
         order, mock_session = self._make_order()
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError) as excinfo:
             order.cancel(reason)
+        assert str(excinfo.value) == message
         mock_session.post.assert_not_called()
 
     def test_reject_posts_to_reject_endpoint(self) -> None:
@@ -519,9 +530,10 @@ class TestSslOrderLifecycleMethods:
         """revoke() POSTs to /ssl-certificates/{orderId}/revoke."""
         order, mock_session = self._make_order()
         mock_session.post.return_value = _ok_response({})
-        order.revoke()
+        order.revoke("unspecified")
         url = mock_session.post.call_args[0][0]
         assert url.endswith(f"{_SSL_BASE}/ORDER-001/revoke")
+        assert mock_session.post.call_args.kwargs["json"] == {"reason": "unspecified"}
 
     def test_revoke_with_reason_includes_reason_in_body(self) -> None:
         """revoke(reason=...) includes the reason in the request body."""
@@ -546,13 +558,19 @@ class TestSslOrderLifecycleMethods:
             order.revoke(reason=reason)  # type: ignore[arg-type]
         mock_session.post.assert_not_called()
 
-    def test_revoke_without_reason_sends_none_body(self) -> None:
-        """revoke() with no reason sends json=None."""
+    def test_revoke_without_reason_is_a_type_error(self) -> None:
+        """revoke() has no default reason: the caller must choose one (#51)."""
         order, mock_session = self._make_order()
-        mock_session.post.return_value = _ok_response({})
-        order.revoke()
-        _, kwargs = mock_session.post.call_args
-        assert kwargs["json"] is None
+        with pytest.raises(TypeError):
+            order.revoke()  # type: ignore[call-arg]
+        mock_session.post.assert_not_called()
+
+    def test_revoke_with_none_reason_raises(self) -> None:
+        """An explicit None is refused before any request, naming the escape hatch."""
+        order, mock_session = self._make_order()
+        with pytest.raises(ValueError, match="'unspecified'"):
+            order.revoke(None)  # type: ignore[arg-type]
+        mock_session.post.assert_not_called()
 
 
 class TestSslOrderReissue:
@@ -572,37 +590,98 @@ class TestSslOrderReissue:
         assert body["reason"] == "rotate"
         assert body["revokeReason"] == "privilege-withdrawn"
 
+    def test_reissue_revoke_previous_without_revoke_reason(self) -> None:
+        """revoke_reason stays optional and is never filled in by the library (ADR 0036)."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", csr="CSR-PEM", reason="rotate", revoke_previous=True)
+        assert mock_session.post.call_args.kwargs["json"] == {
+            "mode": "rekey",
+            "csr": "CSR-PEM",
+            "reason": "rotate",
+            "revokePrevious": True,
+        }
+
     def test_reissue_rekey_posts_with_csr(self) -> None:
         """reissue('rekey', csr=...) includes mode and csr in the body."""
         order, mock_session = self._make_order()
         mock_session.post.return_value = _ok_response({})
-        order.reissue("rekey", csr="-----BEGIN CERTIFICATE REQUEST-----\n...")
+        order.reissue("rekey", csr="-----BEGIN CERTIFICATE REQUEST-----\n...", reason="Key rotation")
         url = mock_session.post.call_args[0][0]
         assert url.endswith(f"{_SSL_BASE}/ORDER-001/reissue")
         _, kwargs = mock_session.post.call_args
         assert kwargs["json"]["mode"] == "rekey"
         assert "-----BEGIN CERTIFICATE REQUEST-----" in kwargs["json"]["csr"]
+        assert kwargs["json"]["reason"] == "Key rotation"
 
     def test_reissue_update_sans_posts_with_additional_domains(self) -> None:
         """reissue('update-sans', additional_domains=...) includes the domain list."""
         order, mock_session = self._make_order()
         mock_session.post.return_value = _ok_response({})
-        order.reissue("update-sans", additional_domains=["api.example.com"])
+        order.reissue("update-sans", additional_domains=["api.example.com"], reason="Add SAN")
         _, kwargs = mock_session.post.call_args
         assert kwargs["json"]["mode"] == "update-sans"
         assert kwargs["json"]["additionalDomains"] == ["api.example.com"]
+
+    def test_reissue_csr_still_positional(self) -> None:
+        """mode and csr stay positional, as in 1.4."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", "CSR-PEM", reason="rotate")
+        assert mock_session.post.call_args.kwargs["json"] == {"mode": "rekey", "csr": "CSR-PEM", "reason": "rotate"}
 
     def test_reissue_rekey_without_csr_raises(self) -> None:
         """reissue('rekey') without csr raises ValueError."""
         order, _ = self._make_order()
         with pytest.raises(ValueError, match="csr is required"):
-            order.reissue("rekey")
+            order.reissue("rekey", reason="rotate")
 
     def test_reissue_update_sans_without_domains_raises(self) -> None:
         """reissue('update-sans') without additional_domains raises ValueError."""
         order, _ = self._make_order()
         with pytest.raises(ValueError, match="additional_domains is required"):
-            order.reissue("update-sans")
+            order.reissue("update-sans", reason="add SAN")
+
+    def test_reissue_without_reason_raises(self) -> None:
+        """reissue() never invents a reason: leaving it out is refused (#51, ADR 0036)."""
+        order, mock_session = self._make_order()
+        with pytest.raises(ValueError, match=r"^reissue\(\) needs a reason$"):
+            order.reissue("rekey", csr="CSR-PEM")
+        mock_session.post.assert_not_called()
+
+    def test_reissue_positional_reason_still_works(self) -> None:
+        """The 1.4 positional call form, reason fourth, keeps working (ADR 0028)."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", "CSR-PEM", None, "rotate")
+        assert mock_session.post.call_args.kwargs["json"]["reason"] == "rotate"
+
+    def test_reissue_accepts_500_char_reason(self) -> None:
+        """The spec's 500-character limit is inclusive."""
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", csr="CSR-PEM", reason="x" * 500)
+        assert len(mock_session.post.call_args.kwargs["json"]["reason"]) == 500
+
+    @pytest.mark.parametrize("reason", ["", "   "])
+    def test_reissue_blank_reason_is_sent_as_given(self, reason: str) -> None:
+        """The spec allows a blank reissue reason (minLength 0), so it is the caller's choice.
+
+        Unlike cancel(), no server rejection of a blank reissue reason has been
+        observed, so refusing it would break a spec-valid 1.4 call (ADR 0036).
+        """
+        order, mock_session = self._make_order()
+        mock_session.post.return_value = _ok_response({})
+        order.reissue("rekey", csr="CSR-PEM", reason=reason)
+        assert mock_session.post.call_args.kwargs["json"]["reason"] == reason
+
+    @pytest.mark.parametrize("reason", [None, "x" * 501])
+    def test_reissue_bad_reason_raises(self, reason: str | None) -> None:
+        """Missing and over-long reasons are refused before any request."""
+        order, mock_session = self._make_order()
+        with pytest.raises(ValueError, match="reissue\\(\\)"):
+            order.reissue("rekey", csr="CSR-PEM", reason=reason)
+        mock_session.post.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

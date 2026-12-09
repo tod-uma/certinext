@@ -88,6 +88,9 @@ module checks its name against it.
 
 - [PEP 8 — Public and internal interfaces](https://peps.python.org/pep-0008/#public-and-internal-interfaces)
 - [Semantic Versioning 2.0.0](https://semver.org/)
+- Qualified by [ADR 0036](0036-caller-supplies-required-reasons.md) (2026-12-08):
+  within 1.x, a call the vendor spec says cannot succeed may start raising
+  instead of being sent, release-noted.
 
 ---
 > **AI-assistant disclaimer:** Drafted by Claude Code (Claude Opus 5.5,
