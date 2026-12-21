@@ -258,8 +258,9 @@ class DomainAccessor:
                 fetches exactly that single server page instead of the whole
                 account.
             limit: Page size. When given together with ``offset``, fetches
-                exactly that single server page (API default 50; keep ≤200
-                for performance) instead of the whole account. **Note:** the
+                exactly that single server page (API default 50). Since
+                CertiNext v2.8.17 the server returns at most 100 rows
+                whatever ``limit`` asks for (#53). **Note:** the
                 API's default sort order for a raw page like this is not a
                 stable total order across offset values -- rows can be
                 skipped or duplicated between pages (vendor-confirmed;
@@ -372,14 +373,29 @@ class DomainAccessor:
 
         boundary_names: set[str] = set()
         offset = 0
+        previous: list[Any] | None = None
         for _ in range(_MAX_LIST_PAGES):
             result = self._client.get(_BASE, params={**params, "offset": offset})
             raw = _extract_domain_rows(result)
+            total = _page_total(result)
+            # A server that overstates totalElements may answer an offset past
+            # the end with its last page again; stop rather than re-request it
+            # up to the page ceiling.
+            if raw and raw == previous:
+                log.warning("get_list got the same page twice; stopping", fetched=offset, total=total)
+                break
+            previous = raw
             _add(raw)
             # Advance by the rows actually received, not the page size asked
             # for, so a server-side cap below _LIST_PAGE_SIZE skips nothing.
             offset += len(raw)
-            if _is_last_page(raw, offset, _page_total(result)):
+            if _is_last_page(raw, offset, total):
+                if total is not None and offset < total:
+                    log.warning(
+                        "get_list ended before the reported total; results may be incomplete",
+                        fetched=offset,
+                        total=total,
+                    )
                 break
             last = raw[-1]
             if isinstance(last, dict) and last.get("domainName"):
@@ -421,9 +437,14 @@ class DomainAccessor:
             "sortBy": "domainName", "sortDir": "asc", "limit": _LIST_PAGE_SIZE,
         }
         offset = 0
+        previous: list[Any] | None = None
         for _ in range(_MAX_LIST_PAGES):
             result = self._client.get(_BASE, params={**params, "offset": offset})
             page = _extract_domain_rows(result)
+            if page and page == previous:  # same last page repeated past the end
+                log.warning("exact-match boundary re-fetch got the same page twice; stopping", domain=name)
+                return rows
+            previous = page
             rows.extend(page)
             offset += len(page)
             if _is_last_page(page, offset, _page_total(result)):
