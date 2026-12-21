@@ -733,6 +733,24 @@ class TestDomainAccessorListPagination:
         assert [d.id for d in result] == ["id-1", "id-2"]
         assert mock_client.get.call_count == 1
 
+    def test_repeated_short_page_with_overstated_total_stops(
+        self, accessor: DomainAccessor, mock_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An overstated total whose last short page repeats past the end stops at the repeat.
+
+        Without the repeat guard the walk would re-request that page up to
+        the defensive page ceiling.
+        """
+        monkeypatch.setattr("certinext.domains._LIST_PAGE_SIZE", 4)
+        last = {"content": [_domain_row(1), _domain_row(2)], "totalElements": 10}
+        mock_client.get.side_effect = lambda *_a, **kw: (
+            {"content": [], "totalElements": 0} if "exactMatch" in kw["params"] else last
+        )
+        result = accessor.get_list()
+        assert [d.id for d in result] == ["id-1", "id-2"]
+        walk = [c for c in mock_client.get.call_args_list if "exactMatch" not in c.kwargs["params"]]
+        assert len(walk) == 2  # the page, then its repeat
+
 
 class TestDomainAccessorGetPendingDcv:
     """DomainAccessor.get_pending_dcv() returns only domains where needs_dcv is True."""
