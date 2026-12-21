@@ -497,7 +497,7 @@ class TestDomainAccessorList:
         accessor.get_list()
         mock_client.get.assert_called_once_with(
             "/api/certinext/v2/domains",
-            params={"sortBy": "domainName", "sortDir": "asc", "limit": 200, "offset": 0},
+            params={"sortBy": "domainName", "sortDir": "asc", "limit": 100, "offset": 0},
         )
 
     def test_returns_empty_list_when_no_domains(self, accessor: DomainAccessor, mock_client: MagicMock) -> None:
@@ -546,7 +546,7 @@ class TestDomainAccessorList:
         accessor.get_list(search="maine.edu")
         mock_client.get.assert_called_once_with(
             "/api/certinext/v2/domains",
-            params={"sortBy": "domainName", "sortDir": "asc", "limit": 200, "search": "maine.edu", "offset": 0},
+            params={"sortBy": "domainName", "sortDir": "asc", "limit": 100, "search": "maine.edu", "offset": 0},
         )
 
     def test_domain_status_passed_as_query_param(self, accessor: DomainAccessor, mock_client: MagicMock) -> None:
@@ -555,7 +555,7 @@ class TestDomainAccessorList:
         accessor.get_list(domain_status="ACTIVE")
         mock_client.get.assert_called_once_with(
             "/api/certinext/v2/domains",
-            params={"sortBy": "domainName", "sortDir": "asc", "limit": 200, "domainStatus": "ACTIVE", "offset": 0},
+            params={"sortBy": "domainName", "sortDir": "asc", "limit": 100, "domainStatus": "ACTIVE", "offset": 0},
         )
 
     def test_dcv_status_passed_as_query_param(self, accessor: DomainAccessor, mock_client: MagicMock) -> None:
@@ -564,7 +564,7 @@ class TestDomainAccessorList:
         accessor.get_list(dcv_status="PENDING")
         mock_client.get.assert_called_once_with(
             "/api/certinext/v2/domains",
-            params={"sortBy": "domainName", "sortDir": "asc", "limit": 200, "dcvStatus": "PENDING", "offset": 0},
+            params={"sortBy": "domainName", "sortDir": "asc", "limit": 100, "dcvStatus": "PENDING", "offset": 0},
         )
 
     def test_server_side_params_combined(self, accessor: DomainAccessor, mock_client: MagicMock) -> None:
@@ -576,7 +576,7 @@ class TestDomainAccessorList:
             params={
                 "sortBy": "domainName",
                 "sortDir": "asc",
-                "limit": 200,
+                "limit": 100,
                 "search": "maine",
                 "domainStatus": "ACTIVE",
                 "dcvStatus": "PENDING,REJECTED",
@@ -697,6 +697,44 @@ class TestDomainAccessorListPagination:
         assert len(result) == 6
         assert mock_client.get.call_count == 3 + 3 * 3
 
+    def test_server_capping_limit_below_page_size_is_not_truncated(
+        self, accessor: DomainAccessor, mock_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A server that returns fewer rows than ``limit`` asks for still yields every domain (#53).
+
+        CertiNext v2.8.17 caps pages at 100 rows whatever ``limit`` says. A
+        short page must not end the walk while ``totalElements`` says rows are
+        missing, and the offset must advance by the rows received.
+        """
+        monkeypatch.setattr("certinext.domains._LIST_PAGE_SIZE", 4)
+
+        def _capped(*_args: Any, **kwargs: Any) -> dict[str, Any]:
+            params = kwargs["params"]
+            if "exactMatch" in params:
+                return {"content": [], "totalElements": 0}
+            start = params["offset"]
+            rows = [_domain_row(i) for i in range(start + 1, min(start + 2, 5) + 1)]  # 2 rows max
+            return {"content": rows, "totalElements": 5, "size": params["limit"]}
+
+        mock_client.get.side_effect = _capped
+        result = accessor.get_list()
+        assert [d.id for d in result] == ["id-1", "id-2", "id-3", "id-4", "id-5"]
+        offsets = [c.kwargs["params"]["offset"] for c in mock_client.get.call_args_list
+                   if "exactMatch" not in c.kwargs["params"]]
+        assert offsets == [0, 2, 4]
+
+    def test_short_page_reaching_total_stops(
+        self, accessor: DomainAccessor, mock_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A short page that reaches ``totalElements`` ends the walk without an extra request."""
+        monkeypatch.setattr("certinext.domains._LIST_PAGE_SIZE", 4)
+        mock_client.get.side_effect = [
+            {"content": [_domain_row(1), _domain_row(2)], "totalElements": 2},
+        ]
+        result = accessor.get_list()
+        assert [d.id for d in result] == ["id-1", "id-2"]
+        assert mock_client.get.call_count == 1
+
 
 class TestDomainAccessorGetPendingDcv:
     """DomainAccessor.get_pending_dcv() returns only domains where needs_dcv is True."""
@@ -753,7 +791,7 @@ class TestDomainAccessorGetPendingDcv:
             params={
                 "sortBy": "domainName",
                 "sortDir": "asc",
-                "limit": 200,
+                "limit": 100,
                 "domainStatus": "ACTIVE",
                 "offset": 0,
             },

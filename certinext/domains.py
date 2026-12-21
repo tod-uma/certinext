@@ -64,10 +64,17 @@ log = get_logger(__name__)
 # can swap across a page boundary, skipping one. _get_all_domains() therefore
 # re-fetches every name sitting on a page boundary with an exact search and
 # merges by id.
-_LIST_PAGE_SIZE = 200
+#
+# CertiNext v2.8.17 (deployed 2026-12-19/20) caps every page at 100 rows
+# whatever `limit` asks for, while echoing the requested `limit` back as
+# `size` (and deriving `totalPages` from it). Asking for 200 then stopping on
+# the first page shorter than 200 returned only the first 100 domains (GitLab
+# #53). So the page size is 100, and the loops below end on `totalElements`
+# rather than trusting a short page, in case the cap drops again.
+_LIST_PAGE_SIZE = 100
 # Defensive ceiling on the number of pages get_list() will walk before giving
 # up, in case pagination ever regresses to non-terminating drift. At
-# _LIST_PAGE_SIZE rows per page this allows 200,000 domains -- far beyond any
+# _LIST_PAGE_SIZE rows per page this allows 100,000 domains -- far beyond any
 # real account.
 _MAX_LIST_PAGES = 1000
 
@@ -90,6 +97,48 @@ def _extract_domain_rows(result: dict[str, Any] | list[Any]) -> list[Any]:
         if isinstance(val, list):
             return val
     return []
+
+
+def _page_total(result: dict[str, Any] | list[Any]) -> int | None:
+    """Return the response's ``totalElements`` row count, if it reports one.
+
+    Args:
+        result: The parsed JSON response from ``GET /domains``.
+
+    Returns:
+        The total as an int, or ``None`` for a bare-array response or a
+        missing or non-numeric total.
+    """
+    if not isinstance(result, dict):
+        return None
+    total = result.get("totalElements")
+    try:
+        return int(total) if total is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_last_page(rows: list[Any], fetched: int, total: int | None) -> bool:
+    """Decide whether a page ends the offset walk.
+
+    An empty page always ends it. A short page (fewer rows than
+    :data:`_LIST_PAGE_SIZE`) ends it only when the server reports no total,
+    or the rows fetched so far reach that total: a server that caps ``limit``
+    below the page size sends short pages long before the end.
+
+    Args:
+        rows: The rows on this page.
+        fetched: Rows fetched so far, this page included.
+        total: The response's ``totalElements``, or ``None``.
+
+    Returns:
+        ``True`` to stop paging.
+    """
+    if not rows:
+        return True
+    if len(rows) >= _LIST_PAGE_SIZE:
+        return False
+    return total is None or fetched >= total
 
 
 def _filter_params(
@@ -326,15 +375,15 @@ class DomainAccessor:
         for _ in range(_MAX_LIST_PAGES):
             result = self._client.get(_BASE, params={**params, "offset": offset})
             raw = _extract_domain_rows(result)
-            if not raw:
-                break
             _add(raw)
-            if len(raw) < _LIST_PAGE_SIZE:
+            # Advance by the rows actually received, not the page size asked
+            # for, so a server-side cap below _LIST_PAGE_SIZE skips nothing.
+            offset += len(raw)
+            if _is_last_page(raw, offset, _page_total(result)):
                 break
             last = raw[-1]
             if isinstance(last, dict) and last.get("domainName"):
                 boundary_names.add(str(last["domainName"]))
-            offset += _LIST_PAGE_SIZE
         else:
             log.warning(
                 "get_list hit the defensive page-count ceiling; results may be incomplete",
@@ -373,11 +422,12 @@ class DomainAccessor:
         }
         offset = 0
         for _ in range(_MAX_LIST_PAGES):
-            page = _extract_domain_rows(self._client.get(_BASE, params={**params, "offset": offset}))
+            result = self._client.get(_BASE, params={**params, "offset": offset})
+            page = _extract_domain_rows(result)
             rows.extend(page)
-            if len(page) < _LIST_PAGE_SIZE:
+            offset += len(page)
+            if _is_last_page(page, offset, _page_total(result)):
                 return rows
-            offset += _LIST_PAGE_SIZE
         log.warning(
             "exact-match boundary re-fetch hit the page-count ceiling; results may be incomplete",
             domain=name,
