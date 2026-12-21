@@ -341,7 +341,8 @@ class TestAccessorMultiCa:
         monkeypatch.setattr("certinext.domains._LIST_PAGE_SIZE", 2)
         monkeypatch.setattr("certinext.domains._MAX_LIST_PAGES", 2)
         emsign, sslcom, _ = self._rows()
-        mock_client.get.side_effect = [[emsign, sslcom], [], [emsign, sslcom], [emsign, sslcom]]
+        # Two different full pages: identical ones would stop at the repeat guard instead.
+        mock_client.get.side_effect = [[emsign, sslcom], [], [emsign, sslcom], [sslcom, emsign]]
         with capture_logs() as logs:
             accessor.get_list()
         assert any("exact-match boundary re-fetch hit the page-count ceiling" in e["event"] for e in logs)
